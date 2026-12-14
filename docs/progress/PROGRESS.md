@@ -2,15 +2,15 @@
 
 Last updated: 2026-12-14
 
-**Current phase: Phase 1 (Project skeleton). Not started.**
+**Current phase: Phase 2 (Auth). Not started.** Phase 1 complete locally; CI must go green on GitHub to fully close it.
 
 ## Phase overview
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Documentation | PRD, ADRs, progress and learning tracking | ✅ Done |
-| 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ⏳ Next |
-| 2. Auth | Users, roles, JWT, ownership checks | ⬜ |
+| 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done (CI pending first run) |
+| 2. Auth | Users, roles, JWT, ownership checks | ⏳ Next |
 | 3. Events and seats | Venues, events, price tiers, seat map | ⬜ |
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ⬜ |
 | 5. Expiry | Read-time validity, release, cleanup job | ⬜ |
@@ -28,15 +28,17 @@ Last updated: 2026-12-14
 - [x] Progress and learning tracking files
 - **Exit:** every invariant has a named enforcement mechanism (PRD §5, §11 and the ADRs).
 
-### Phase 1: Skeleton
-- [ ] Git repository, Node/TypeScript (strict), lint and format
-- [ ] Express 5 app: config validated with Zod, pino logging with request IDs, RFC 9457 error handler, `GET /health` (checks the database)
-- [ ] Drizzle setup with a first committed migration
-- [ ] Docker Compose: app plus PostgreSQL (and a test database)
-- [ ] Vitest running against a real PostgreSQL, with database reset between tests
-- [ ] GitHub Actions: install, lint, typecheck, test with a Postgres service container
-- [ ] `docs/architecture/` overview
-- **Exit:** `docker compose up` works from a fresh clone, and CI is green with at least one database-backed test.
+### Phase 1: Skeleton ✅
+- [x] Git repository, Node/TypeScript (strict), ESLint (strict type-checked) and Prettier
+- [x] Express 5 app: config validated with Zod, pino logging with request IDs, RFC 9457 error handler, `GET /health` (checks the database), graceful shutdown
+- [x] Drizzle setup with a first committed migration (`0000_baseline`: database time zone = UTC)
+- [x] Docker Compose: `db` (Postgres 18, also creates `seatlock_test`), one-shot `migrate`, `api` with a healthcheck
+- [x] Vitest against a real PostgreSQL: global migration, `resetDatabase()`, `_test` name guard
+- [x] GitHub Actions: lint, format, typecheck, build, test with a Postgres service, plus a Docker Compose smoke test
+- [x] `docs/architecture/README.md` and root `README.md`
+- **Exit:** ✅ `docker compose up --build` brings up db → migrate (exit 0) → api (healthy), verified locally. 20 tests pass locally, including database-backed tests. ⏳ CI green on GitHub (after first push).
+
+**Verified on 2026-12-14 (local):** `npm test` 20/20 passing. Lint, format, typecheck, and build clean. Migrations re-run safely. `docker compose stop` triggers graceful shutdown (SIGTERM, about 0.2 s).
 
 ### Phase 2: Auth
 - [ ] Register and login (argon2id), JWT issue and verify, `GET /v1/me`
@@ -83,3 +85,6 @@ Last updated: 2026-12-14
 - JWTs cannot be revoked before expiry (ADR-007).
 - A payment stuck in `unknown` blocks that user from a new hold on that event until reconciliation (PRD FR-8).
 - Performance targets in the PRD are provisional and unmeasured.
+- TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
+- `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
+- Test files run sequentially (shared database). Fine at this size.
