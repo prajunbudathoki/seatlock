@@ -1,0 +1,63 @@
+# Local environment.
+#   Full stack:                docker compose up --build
+#   Database only (for npm run dev / npm test):  docker compose up -d db
+name: seatlock
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: seatlock
+      POSTGRES_PASSWORD: seatlock
+      POSTGRES_DB: seatlock
+    ports:
+      # 5434 on the host, to avoid clashing with other local Postgres instances.
+      - '${DB_PORT:-5434}:5432'
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql (not .../data as in <= 17).
+      - db-data:/var/lib/postgresql
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U seatlock -d seatlock']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # One-shot: applies migrations, then exits. The API starts only if this succeeded.
+  migrate:
+    build: .
+    command: ['node', 'dist/db/migrate.js']
+    environment:
+      DATABASE_URL: postgres://seatlock:seatlock@db:5432/seatlock
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://seatlock:seatlock@db:5432/seatlock
+    ports:
+      - '${API_PORT:-3000}:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # The runtime image has no curl; Node's built-in fetch does the job.
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db-data:
