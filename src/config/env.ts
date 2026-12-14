@@ -1,0 +1,38 @@
+import { z } from 'zod';
+
+/**
+ * All configuration comes from environment variables and is validated once, at startup.
+ * If anything is missing or malformed the process refuses to start, instead of failing
+ * later in the middle of a request.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /** How long to wait for a free connection before failing (ms). */
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).default(5000),
+
+  /** How long graceful shutdown may take before the process is forced to exit (ms). */
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
+});
+
+export type Config = z.infer<typeof envSchema>;
+
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const result = envSchema.safeParse(env);
+  if (!result.success) {
+    // Print every problem at once, but never print the values: they may be secrets.
+    const problems = result.error.issues
+      .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
+      .join('\n');
+    throw new ConfigError(`Invalid environment configuration:\n${problems}`);
+  }
+  return result.data;
+}
