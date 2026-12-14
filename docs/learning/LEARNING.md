@@ -24,12 +24,22 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Idempotency keys | 🟡 | PRD §8 | Phase 6. |
 | Webhook idempotency | 🟡 | FR-17 | Phase 7. |
 | State machines | 🟡 | PRD §5 | |
+| Fail-fast configuration | 🟡 | `src/config/env.ts` | Validate the environment once at startup; never print values (they may be secrets). |
+| Centralized error handling and RFC 9457 | 🟡 | `src/http/middleware/error-handler.ts` | Expected errors (`AppError`) are shown; unknown errors are bugs, logged and hidden behind a 500. |
+| Request IDs and structured logging | 🟡 | `src/http/middleware/request-logger.ts` | One ID per request, in the response header and every log line, which makes requests traceable. |
+| Connection pooling and fail-fast timeouts | 🟡 | `src/db/client.ts` | Pool `'error'` listener prevents crashes; connection timeout prevents hanging requests. |
+| Migrations as a separate deploy step | 🟡 | `src/db/migrate.ts`, `docker-compose.yml` | Running them on boot would race when there are several instances. |
+| Graceful shutdown | 🟡 | `src/server.ts` | Finish in-flight requests on SIGTERM; matters once requests hold transactions. |
+| Testing against a real database | 🟡 | `test/helpers/database.ts`, `vitest.config.ts` | Real Postgres in tests and CI; `_test` guard; sequential files because the database is shared. |
+| Dependency injection without a framework | 🟡 | `src/http/app.ts` | `createApp({ logger, db })` lets tests swap in a test database or an unreachable one. |
 
 ## Revisit list
 
+- Phase 1 walkthrough: be able to explain why the error handler must be registered last, and what happens to a request when the database is down (trace it through `/health`).
 - Write a second locking approach yourself before reading the Phase 4 implementation of the conditional `UPDATE`.
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
 
 - **2026-12-14: Phase 0 design review.** Covered race conditions, row locking, the payment-after-expiry race, read-time expiry, and modeling availability per event. Decisions recorded in ADR-001 to ADR-008.
+- **2026-12-14: Phase 1 skeleton.** Built the project foundation: config validation, error format, request IDs, pool, migrations, health, graceful shutdown, real-database tests, Docker, CI.
