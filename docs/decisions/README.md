@@ -1,0 +1,38 @@
+# Architecture Decision Records
+
+An ADR records one significant decision: the problem, what we chose, what we rejected, and what it costs us. ADRs are not rewritten when a decision changes. Write a new ADR that **supersedes** the old one, and update the old one's status.
+
+| ADR | Title | Status |
+|---|---|---|
+| [001](001-seat-hold-data-model.md) | Seat hold data model: stored status with timestamp-derived validity | Accepted |
+| [002](002-seat-locking-strategy.md) | Seat locking: pessimistic row locks in sorted order | Accepted |
+| [003](003-database-clock.md) | The database clock decides all time-based rules | Accepted |
+| [004](004-expiry-cleanup-job.md) | Expiry cleanup is housekeeping, not correctness | Accepted |
+| [005](005-checkout-and-late-payments.md) | Checkout extends holds; late payments are re-validated or refunded | Accepted |
+| [006](006-business-defaults.md) | Business limits are configuration; money is integer cents | Accepted |
+| [007](007-authentication.md) | Authentication: argon2 passwords and short-lived JWTs | Accepted |
+| [008](008-stack-and-redis-deferral.md) | Core stack, and deferring Redis until measured | Accepted |
+
+## Template
+
+```markdown
+# ADR-NNN: Title
+
+- Status: Proposed | Accepted | Superseded by ADR-XXX
+- Date: YYYY-MM-DD
+
+## Context
+What problem forces a decision?
+
+## Decision
+What we chose.
+
+## Alternatives considered
+What else we looked at and why we rejected it.
+
+## Consequences
+What gets easier, what gets harder, what we must now be careful about.
+
+## Revisit when
+The concrete signal that should make us reconsider.
+```
