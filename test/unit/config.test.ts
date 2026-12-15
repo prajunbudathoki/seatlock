@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../../src/config/env.js';
 
-const valid = { DATABASE_URL: 'postgres://user:pass@localhost:5432/app' };
+const valid = {
+  DATABASE_URL: 'postgres://user:pass@localhost:5432/app',
+  JWT_SECRET: 'unit-test-secret-0123456789-0123456789',
+};
 
 describe('loadConfig', () => {
   it('applies defaults for optional settings', () => {
@@ -17,8 +20,14 @@ describe('loadConfig', () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
   });
 
+  it('rejects a JWT secret shorter than 32 characters', () => {
+    expect(() => loadConfig({ ...valid, JWT_SECRET: 'too-short' })).toThrow(/JWT_SECRET/);
+  });
+
   it('rejects a non-Postgres DATABASE_URL', () => {
-    expect(() => loadConfig({ DATABASE_URL: 'mysql://localhost/app' })).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ ...valid, DATABASE_URL: 'mysql://localhost/app' })).toThrow(
+      /DATABASE_URL/,
+    );
   });
 
   it('reports every invalid field at once, without echoing values', () => {
