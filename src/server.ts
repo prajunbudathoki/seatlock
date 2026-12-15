@@ -7,7 +7,7 @@ import { createLogger } from './lib/logger.js';
 const config = loadConfig();
 const logger = createLogger(config);
 const db = createDatabase(config, logger);
-const app = createApp({ logger, db });
+const app = createApp({ config, logger, db });
 
 const server: Server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT, env: config.NODE_ENV }, 'SeatLock API listening');

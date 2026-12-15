@@ -15,6 +15,12 @@ const envSchema = z.object({
   /** How long to wait for a free connection before failing (ms). */
   DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).default(5000),
 
+  /** HMAC key for signing access tokens. 32+ characters so it cannot be brute-forced. */
+  JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
+  JWT_ISSUER: z.string().default('seatlock'),
+  JWT_AUDIENCE: z.string().default('seatlock-api'),
+
   /** How long graceful shutdown may take before the process is forced to exit (ms). */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
 });
