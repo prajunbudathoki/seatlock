@@ -20,6 +20,8 @@ interface AppErrorOptions {
   detail?: string;
   /** Extra machine-readable fields, e.g. { unavailableSeatIds: [...] }. */
   extensions?: Record<string, unknown>;
+  /** Response headers this error requires, e.g. WWW-Authenticate on a 401. */
+  headers?: Record<string, string>;
   cause?: unknown;
 }
 
@@ -34,6 +36,7 @@ export class AppError extends Error {
   readonly type: string;
   readonly detail: string | undefined;
   readonly extensions: Record<string, unknown>;
+  readonly headers: Record<string, string>;
 
   constructor(status: number, title: string, options: AppErrorOptions = {}) {
     super(options.detail ?? title, { cause: options.cause });
@@ -42,6 +45,7 @@ export class AppError extends Error {
     this.type = options.type ?? 'about:blank';
     this.detail = options.detail;
     this.extensions = options.extensions ?? {};
+    this.headers = options.headers ?? {};
   }
 
   toProblem(): ProblemDetails {
