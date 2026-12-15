@@ -1,11 +1,22 @@
 import express, { type Express } from 'express';
+import type { Config } from '../config/env.js';
 import type { Database } from '../db/client.js';
 import type { Logger } from '../lib/logger.js';
+import { authRouter } from '../modules/auth/auth.routes.js';
+import { createAuthService } from '../modules/auth/auth.service.js';
+import { createTokenService } from '../modules/auth/tokens.js';
 import { healthRouter } from '../modules/health/health.routes.js';
+import { createUsersRepository } from '../modules/users/users.repository.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLogger } from './middleware/request-logger.js';
 
+export type AppConfig = Pick<
+  Config,
+  'JWT_SECRET' | 'JWT_TTL_SECONDS' | 'JWT_ISSUER' | 'JWT_AUDIENCE'
+>;
+
 export interface AppDependencies {
+  config: AppConfig;
   logger: Logger;
   db: Database;
 }
@@ -14,7 +25,12 @@ export interface AppDependencies {
  * Builds the Express app from its dependencies but does not start listening.
  * Tests call this directly with a test database, so they exercise the real middleware stack.
  */
-export function createApp({ logger, db }: AppDependencies): Express {
+export function createApp({ config, logger, db }: AppDependencies): Express {
+  // Wire modules together. Each piece receives what it needs; nothing reaches for globals.
+  const tokens = createTokenService(config);
+  const users = createUsersRepository(db);
+  const auth = createAuthService({ users, tokens });
+
   const app = express();
   app.disable('x-powered-by');
 
@@ -25,8 +41,8 @@ export function createApp({ logger, db }: AppDependencies): Express {
   // Operational endpoints live outside the versioned API.
   app.use(healthRouter(db));
 
-  // Feature routers are mounted here as they are built (Phase 2 onwards).
   const v1 = express.Router();
+  v1.use(authRouter({ auth, tokens, users }));
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.

@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phase 1 (project skeleton) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phase 2 (authentication) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -42,6 +42,15 @@ npm run dev
 docker compose up -d db
 npm test
 ```
+
+## API so far
+
+| Method | Path | Auth | |
+|---|---|---|---|
+| GET | `/health` | none | Liveness and database check |
+| POST | `/v1/auth/register` | none | `{ email, password, role? }`, role is `customer` (default) or `organizer` |
+| POST | `/v1/auth/login` | none | Returns `{ accessToken, tokenType, expiresIn }` |
+| GET | `/v1/me` | Bearer | The current user |
 
 ## Scripts
 

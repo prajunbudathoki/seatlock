@@ -35,6 +35,8 @@ The defining requirement: **a seat is never sold twice, and never held by two us
 
 Every user has exactly one role in the MVP.
 
+**How roles are assigned (decided 2026-12-15):** at sign-up a user chooses `customer` (default) or `organizer`, with no approval step. `admin` can **never** be created through the API. Admins will be created by an operator-run script when admin features arrive (Phase 9). An organizer approval workflow is out of scope: it adds process without teaching anything this project is about.
+
 ## 4. Domain model
 
 | Concept | Meaning |
@@ -163,6 +165,9 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 ### 6.6 Accounts
 
 - FR-22: Register with email and password, log in, and receive a short-lived access token (ADR-007).
+  - Emails are trimmed and lower-cased; one account per email, enforced by a unique constraint.
+  - Passwords: 15–128 characters, no composition rules (following NIST SP 800-63B).
+  - Login answers identically (same status, same body) for an unknown email and a wrong password.
 - FR-23: Users can view their order history.
 
 ## 7. API conventions

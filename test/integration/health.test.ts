@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../../src/db/client.js';
@@ -17,7 +18,7 @@ describe('GET /health', () => {
     expect(res.body).toEqual({ status: 'ok', checks: { database: 'ok' } });
   });
 
-  it('has applied the baseline migration (database-level timezone = UTC)', async () => {
+  it('has applied every migration, including the baseline (database timezone = UTC)', async () => {
     // Check the database-level setting the migration writes, not the session value: the Postgres
     // image may already default to UTC, which would make a session check pass even without it.
     const { rows } = await db.pool.query<{ setconfig: string[] }>(
@@ -28,8 +29,12 @@ describe('GET /health', () => {
     );
     expect(rows[0]?.setconfig).toContain('TimeZone=UTC');
 
+    // Every migration in the journal has been applied: no more, no fewer.
+    const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8')) as {
+      entries: unknown[];
+    };
     const applied = await db.pool.query('SELECT 1 FROM drizzle.__drizzle_migrations');
-    expect(applied.rowCount).toBe(1);
+    expect(applied.rowCount).toBe(journal.entries.length);
   });
 
   it('reports 503 when the database is unreachable', async () => {
