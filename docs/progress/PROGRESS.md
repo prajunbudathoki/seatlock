@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-15
 
-**Current phase: Phase 3 (Events and seats). Not started.** Phase 2 is complete on branch `feat/auth`, pending PR and CI.
+**Current phase: Phase 3 (Events and seats). Not started.** Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -10,7 +10,7 @@ Last updated: 2026-12-15
 |---|---|---|
 | 0. Documentation | PRD, ADRs, progress and learning tracking | ✅ Done |
 | 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done |
-| 2. Auth | Users, roles, JWT, ownership checks | ✅ Done (PR pending) |
+| 2. Auth | Users, roles, JWT, ownership checks | ✅ Done |
 | 3. Events and seats | Venues, events, price tiers, seat map | ⏳ Next |
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ⬜ |
 | 5. Expiry | Read-time validity, release, cleanup job | ⬜ |
@@ -45,7 +45,7 @@ Last updated: 2026-12-15
 - [x] Register (customer or organizer, never admin) and login (argon2id); JWT issue and verify (`jose`, HS256 pinned); `GET /v1/me`
 - [x] `authenticate` (401 + `WWW-Authenticate`) and `requireRole` (403) middleware; `AppError` can now set response headers
 - [x] Login does not reveal which emails exist (same response, dummy-hash timing)
-- **Exit:** ✅ Tests for bad credentials, unknown email vs wrong password, missing, malformed, expired, tampered, `alg: none`, wrong-key, wrong issuer/audience, unknown-role tokens, wrong role, deleted account, and **concurrent duplicate sign-up** (verified to fail when the unique constraint is removed). 52/52 tests passing locally. Docker image verified: argon2 loads on Alpine, register → login → `/me` works end to end. ⏳ CI on the PR.
+- **Exit:** ✅ Tests for bad credentials, unknown email vs wrong password, missing, malformed, expired, tampered, `alg: none`, wrong-key, wrong issuer/audience, unknown-role tokens, wrong role, deleted account, and **concurrent duplicate sign-up** (verified to fail when the unique constraint is removed). 52/52 tests passing locally. Docker image verified: argon2 loads on Alpine, register → login → `/me` works end to end. ✅ CI green on PR #2: 52/52 tests against the Postgres service, plus the Docker smoke test (the API, which loads argon2's native binary at startup, came up healthy on Alpine).
 - **Moved to Phase 3:** the "another user's resource" test. `/v1/me` is the only protected resource so far, and ownership needs owned resources (events).
 
 ### Phase 3: Events and seats
