@@ -32,9 +32,16 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Graceful shutdown | 🟡 | `src/server.ts` | Finish in-flight requests on SIGTERM; matters once requests hold transactions. |
 | Testing against a real database | 🟡 | `test/helpers/database.ts`, `vitest.config.ts` | Real Postgres in tests and CI; `_test` guard; sequential files because the database is shared. |
 | Dependency injection without a framework | 🟡 | `src/http/app.ts` | `createApp({ logger, db })` lets tests swap in a test database or an unreachable one. |
+| Database constraints decide races (check-then-act is unsafe) | 🟡 | `users_email_unique`, `users.repository.ts` | Concurrent sign-up test: 10 parallel requests, 1 account. Proven: without the constraint, all 10 succeeded. The same idea protects seats in Phase 4. |
+| Password hashing (argon2id, salts, cost) | 🟡 | `src/modules/auth/password.ts` | The salt lives inside the hash string. Slowness is the point, and also a throughput cost. |
+| User enumeration and timing attacks | 🟡 | `auth.service.ts` (`verifyAgainstDummy`) | Same answer and similar time for an unknown email and a wrong password. |
+| JWT structure and verification | 🟡 | `src/modules/auth/tokens.ts` | Payload is readable by anyone; the signature gives integrity, not secrecy. Pin the algorithm; check `iss`, `aud`, `exp`. |
+| 401 vs 403 | 🟡 | `authenticate.ts` | 401 = we don't know who you are; 403 = we know, and you can't do this. |
+| Layered modules (routes / service / repository) | 🟡 | `src/modules/auth`, `src/modules/users` | Each layer translates errors for the one above (pg 23505 → EmailTakenError → 409). |
 
 ## Revisit list
 
+- Phase 2 walkthrough: trace a register request from `auth.routes.ts` to the `INSERT` and back, including what happens when two arrive at once. Then explain why `requireRole` alone will not be enough to protect an organizer's event in Phase 3.
 - Phase 1 walkthrough: be able to explain why the error handler must be registered last, and what happens to a request when the database is down (trace it through `/health`).
 - Write a second locking approach yourself before reading the Phase 4 implementation of the conditional `UPDATE`.
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
@@ -42,4 +49,5 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 ## Session log
 
 - **2026-12-14: Phase 0 design review.** Covered race conditions, row locking, the payment-after-expiry race, read-time expiry, and modeling availability per event. Decisions recorded in ADR-001 to ADR-008.
+- **2026-12-15: Phase 2 auth.** Users, argon2id, JWTs, auth middleware. First concurrency test (duplicate sign-ups), verified by removing the constraint and watching it fail.
 - **2026-12-14: Phase 1 skeleton.** Built the project foundation: config validation, error format, request IDs, pool, migrations, health, graceful shutdown, real-database tests, Docker, CI.

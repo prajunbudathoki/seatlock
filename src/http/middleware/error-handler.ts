@@ -57,6 +57,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     req.log.error({ err }, 'unhandled error');
   }
 
+  if (err instanceof AppError) res.set(err.headers);
+
   res
     .status(problem.status)
     .type(PROBLEM_CONTENT_TYPE)

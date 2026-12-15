@@ -41,6 +41,8 @@ services:
       PORT: 3000
       LOG_LEVEL: info
       DATABASE_URL: postgres://seatlock:seatlock@db:5432/seatlock
+      # Local-only secret. Real deployments inject their own (never commit a real one).
+      JWT_SECRET: local-docker-secret-not-for-real-use-0123456789
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:

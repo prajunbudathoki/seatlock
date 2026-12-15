@@ -1,17 +1,17 @@
 # Project Progress
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
-**Current phase: Phase 2 (Auth). Not started.** Phase 1 complete locally; CI must go green on GitHub to fully close it.
+**Current phase: Phase 3 (Events and seats). Not started.** Phase 2 is complete on branch `feat/auth`, pending PR and CI.
 
 ## Phase overview
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Documentation | PRD, ADRs, progress and learning tracking | ✅ Done |
-| 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done (CI pending first run) |
-| 2. Auth | Users, roles, JWT, ownership checks | ⏳ Next |
-| 3. Events and seats | Venues, events, price tiers, seat map | ⬜ |
+| 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done |
+| 2. Auth | Users, roles, JWT, ownership checks | ✅ Done (PR pending) |
+| 3. Events and seats | Venues, events, price tiers, seat map | ⏳ Next |
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ⬜ |
 | 5. Expiry | Read-time validity, release, cleanup job | ⬜ |
 | 6. Checkout | Idempotency, orders | ⬜ |
@@ -36,14 +36,17 @@ Last updated: 2026-12-14
 - [x] Vitest against a real PostgreSQL: global migration, `resetDatabase()`, `_test` name guard
 - [x] GitHub Actions: lint, format, typecheck, build, test with a Postgres service, plus a Docker Compose smoke test
 - [x] `docs/architecture/README.md` and root `README.md`
-- **Exit:** ✅ `docker compose up --build` brings up db → migrate (exit 0) → api (healthy), verified locally. 20 tests pass locally, including database-backed tests. ⏳ CI green on GitHub (after first push).
+- **Exit:** ✅ `docker compose up --build` brings up db → migrate (exit 0) → api (healthy), verified locally. 20 tests pass locally, including database-backed tests. ✅ CI green on GitHub: PR #1 and the merge to `master` both passed lint/typecheck/build/test (5 files, 20 tests against the Postgres service) and the Docker smoke test (`/health` returned ok).
 
 **Verified on 2026-12-14 (local):** `npm test` 20/20 passing. Lint, format, typecheck, and build clean. Migrations re-run safely. `docker compose stop` triggers graceful shutdown (SIGTERM, about 0.2 s).
 
-### Phase 2: Auth
-- [ ] Register and login (argon2id), JWT issue and verify, `GET /v1/me`
-- [ ] Role middleware and an ownership-check pattern
-- **Exit:** tests for bad credentials, missing, expired or tampered tokens, wrong role, and another user's resource.
+### Phase 2: Auth ✅
+- [x] `users` table: unique email + check constraint that emails are normalised (`0001_create_users`)
+- [x] Register (customer or organizer, never admin) and login (argon2id); JWT issue and verify (`jose`, HS256 pinned); `GET /v1/me`
+- [x] `authenticate` (401 + `WWW-Authenticate`) and `requireRole` (403) middleware; `AppError` can now set response headers
+- [x] Login does not reveal which emails exist (same response, dummy-hash timing)
+- **Exit:** ✅ Tests for bad credentials, unknown email vs wrong password, missing, malformed, expired, tampered, `alg: none`, wrong-key, wrong issuer/audience, unknown-role tokens, wrong role, deleted account, and **concurrent duplicate sign-up** (verified to fail when the unique constraint is removed). 52/52 tests passing locally. Docker image verified: argon2 loads on Alpine, register → login → `/me` works end to end. ⏳ CI on the PR.
+- **Moved to Phase 3:** the "another user's resource" test. `/v1/me` is the only protected resource so far, and ownership needs owned resources (events).
 
 ### Phase 3: Events and seats
 - [ ] Venues with seat layout; events with price tiers; seats copied from the layout on event creation
@@ -87,4 +90,7 @@ Last updated: 2026-12-14
 - Performance targets in the PRD are provisional and unmeasured.
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
-- Test files run sequentially (shared database). Fine at this size.
+- Test files run sequentially (shared database). Fine at this size. The suite now takes about 19 s, mostly argon2 hashing in auth tests.
+- No admin creation path yet (by design, until Phase 9).
+- No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
+- Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.
