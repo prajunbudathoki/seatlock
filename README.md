@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phase 3 (venues, events, seat maps) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phase 4 (seat holds with proven concurrency safety) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -58,6 +58,21 @@ npm test
 | GET | `/v1/me/events` | organizer | Your events, drafts included |
 | GET | `/v1/events` | none | Upcoming published events (`?limit=&cursor=`) |
 | GET | `/v1/events/:id`, `/v1/events/:id/seats` | optional | Event detail with seat counts; seat map with effective status |
+| POST | `/v1/events/:id/holds` | Bearer | Hold 1–8 seats for 10 minutes, all or nothing (409 lists unavailable seats) |
+| GET | `/v1/holds/:id` | Bearer (owner) | Your hold, with seats and total |
+
+## Proof that seats are never double-booked
+
+```sh
+docker compose up -d db
+npm test                                                     # includes the race tests below
+RACE_RUNS=100 npx vitest run test/integration/holds-concurrency.test.ts
+npm run bench:holds                                          # row locks vs conditional update
+```
+
+- **The broken version first:** `test/integration/holds-naive.test.ts` shows a plain check-then-write reservation letting 20 of 20 users "win" the same seat. It does that even inside a transaction.
+- **The real version:** 50 users race for one seat, with exactly one winner, 100 runs in a row. Opposite-order multi-seat requests never deadlock and never partially succeed. An invariant checker (`npm run check:invariants`) confirms no seat is promised to two holds.
+- Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md).
 
 ## Scripts
 
@@ -69,3 +84,5 @@ npm test
 | `npm run build` / `start` | Compile to `dist/` and run it |
 | `npm run db:generate` | Create a migration from schema changes in `src/db/schema` |
 | `npm run db:migrate` | Apply pending migrations to the database in `.env` |
+| `npm run check:invariants` | Check the database in `.env` for double-booking (read-only) |
+| `npm run bench:holds` | Benchmark seat-claim strategies (uses the test database) |

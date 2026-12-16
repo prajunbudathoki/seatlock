@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildTestApp, registerAndLogin } from '../helpers/app.js';
@@ -9,6 +8,7 @@ import {
   createVenue,
   daysFromNow,
   eventBody,
+  insertHold,
 } from '../helpers/fixtures.js';
 
 const db = createTestDatabase();
@@ -301,22 +301,31 @@ describe('seat map', () => {
   });
 
   it('shows the EFFECTIVE status: an expired hold is available even though nothing cleaned it up', async () => {
-    const { alice, venue } = await setup();
+    const { alice, bob, customer, venue } = await setup();
     const id = await createPublishedEvent(app, alice.token, venue.id);
 
     // Simulate Phase 4 state directly in the database (ADR-003: move timestamps, not clocks).
+    const liveHold = await insertHold(db, {
+      userId: bob.userId,
+      eventId: id,
+      expiresInSeconds: 300,
+    });
+    const expiredHold = await insertHold(db, {
+      userId: customer.userId,
+      eventId: id,
+      expiresInSeconds: -1,
+    });
     const seat = (n: number) =>
       `(SELECT id FROM event_seats WHERE event_id = $1 AND section = 'Floor' AND row = 'A' AND number = ${n})`;
-    await db.pool.query(
-      `UPDATE event_seats SET status = 'held', hold_id = $2, held_until = now() + interval '5 minutes'
-        WHERE id = ${seat(1)}`,
-      [id, randomUUID()],
-    );
-    await db.pool.query(
-      `UPDATE event_seats SET status = 'held', hold_id = $2, held_until = now() - interval '1 second'
-        WHERE id = ${seat(2)}`,
-      [id, randomUUID()],
-    );
+    const holdSeat = (n: number, holdId: string) =>
+      db.pool.query(
+        `UPDATE event_seats
+            SET status = 'held', hold_id = $2, held_until = (SELECT expires_at FROM holds WHERE id = $2)
+          WHERE id = ${seat(n)}`,
+        [id, holdId],
+      );
+    await holdSeat(1, liveHold);
+    await holdSeat(2, expiredHold);
     await db.pool.query(`UPDATE event_seats SET status = 'sold' WHERE id = ${seat(3)}`, [id]);
 
     const map = await request(app).get(`/v1/events/${id}/seats`).expect(200);

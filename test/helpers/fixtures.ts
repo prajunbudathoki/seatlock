@@ -76,3 +76,27 @@ export async function createPublishedEvent(
   await request(app).post(`/v1/events/${id}/publish`).auth(token, { type: 'bearer' }).expect(200);
   return id;
 }
+
+/**
+ * Inserts a hold row directly (bypassing the API) to set up seat states for tests.
+ * `expiresInSeconds` may be negative to create an already-expired hold (ADR-003: tests move
+ * timestamps, not clocks).
+ */
+export async function insertHold(
+  db: { pool: { query: (text: string, values: unknown[]) => Promise<{ rows: { id: string }[] }> } },
+  {
+    userId,
+    eventId,
+    expiresInSeconds,
+  }: { userId: string; eventId: string; expiresInSeconds: number },
+): Promise<string> {
+  const { rows } = await db.pool.query(
+    `INSERT INTO holds (user_id, event_id, expires_at)
+     VALUES ($1, $2, now() + make_interval(secs => $3))
+     RETURNING id`,
+    [userId, eventId, expiresInSeconds],
+  );
+  const id = rows[0]?.id;
+  if (!id) throw new Error('hold insert returned no row');
+  return id;
+}

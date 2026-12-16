@@ -1,0 +1,31 @@
+import { Router } from 'express';
+import { authenticate, requireAuth } from '../../http/middleware/authenticate.js';
+import { parseIdParam } from '../../http/params.js';
+import type { TokenService } from '../auth/tokens.js';
+import { createHoldBodySchema } from './holds.schemas.js';
+import type { HoldsService } from './holds.service.js';
+
+export function holdsRouter(deps: {
+  tokens: TokenService;
+  holds: HoldsService;
+  maxSeatsPerHold: number;
+}): Router {
+  const router = Router();
+  const createHoldBody = createHoldBodySchema(deps.maxSeatsPerHold);
+
+  // Any signed-in user may hold seats (organizers can buy tickets too, PRD §3).
+  router.post('/events/:id/holds', authenticate(deps.tokens), async (req, res) => {
+    const { userId } = requireAuth(req);
+    const eventId = parseIdParam(req.params.id, 'Event');
+    const { seatIds } = createHoldBody.parse(req.body);
+    const hold = await deps.holds.create(userId, eventId, seatIds);
+    res.status(201).location(`/v1/holds/${hold.id}`).json({ hold });
+  });
+
+  router.get('/holds/:id', authenticate(deps.tokens), async (req, res) => {
+    const { userId } = requireAuth(req);
+    res.json({ hold: await deps.holds.get(userId, parseIdParam(req.params.id, 'Hold')) });
+  });
+
+  return router;
+}

@@ -21,6 +21,10 @@ const envSchema = z.object({
   JWT_ISSUER: z.string().default('seatlock'),
   JWT_AUDIENCE: z.string().default('seatlock-api'),
 
+  /** Business limits (ADR-006). Configuration, so tests and operators can change them. */
+  HOLD_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(600),
+  MAX_SEATS_PER_HOLD: z.coerce.number().int().min(1).max(50).default(8),
+
   /** How long graceful shutdown may take before the process is forced to exit (ms). */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
 });

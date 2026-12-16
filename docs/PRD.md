@@ -143,7 +143,9 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - FR-7: **All or nothing.** If any requested seat is not effectively available, no seat is held and the response lists the unavailable seats.
 - FR-8: A user may have at most **one active or payment_pending hold per event**. (A payment stuck in `unknown` therefore blocks that user from a new hold on that event until reconciliation resolves it. This is accepted for the MVP.)
 - FR-9: Users can view and release their own holds.
-- FR-10: Two concurrent holds can never both succeed on the same seat (ADR-002).
+- FR-10: Two concurrent holds can never both succeed on the same seat (ADR-002, verified in ADR-010).
+- FR-10a: A hold request that waits more than 3 s for seat locks fails with `503` and `Retry-After: 1` rather than hanging.
+- FR-10b: The `Idempotency-Key` on hold creation (§8) is implemented with the idempotency layer in Phase 6. Until then, a retried hold request gets `409 active-hold-exists` with the existing `holdId` (FR-8), so the client can recover.
 
 ### 6.3 Expiry
 

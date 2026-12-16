@@ -15,10 +15,14 @@ export function assertTestDatabase(url: string | undefined): string {
   return url;
 }
 
-export function createTestDatabase(): Database {
+/** @param poolMax larger pools let concurrency tests run truly in parallel (default from .env.test: 5). */
+export function createTestDatabase({ poolMax }: { poolMax?: number } = {}): Database {
   const config = loadConfig();
   assertTestDatabase(config.DATABASE_URL);
-  return createDatabase(config, createLogger(config));
+  return createDatabase(
+    { ...config, ...(poolMax ? { DB_POOL_MAX: poolMax } : {}) },
+    createLogger(config),
+  );
 }
 
 /**
