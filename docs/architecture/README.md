@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Last updated: 2026-12-15 (end of Phase 2)
+Last updated: 2026-12-16 (end of Phase 3)
 
 ## Shape
 
@@ -34,6 +34,9 @@ src/
     health/              GET /health
     users/               users repository (the only code that touches the users table)
     auth/                password hashing, tokens, auth service, /v1/auth/* and /v1/me routes
+    venues/              layout validation and expansion, venues repository and routes
+    events/              event create/edit/publish, public listing (cursor), seat map
+    seats/               effectiveSeatStatus: the single definition of seat availability
 drizzle/                 Generated SQL migrations (committed, reviewed)
 test/
   unit/                  No database needed
@@ -87,6 +90,24 @@ Express 5 forwards errors thrown in `async` handlers to the error handler automa
 - **`authenticate`** middleware: verifies `Authorization: Bearer <token>` and sets `req.auth = { userId, role }`. Failures are 401 with `WWW-Authenticate` (RFC 6750).
 - **`requireRole(...)`**: 403 if the caller's role is not allowed. **Ownership** checks (is this *your* event?) belong in services, starting in Phase 3. A role check alone is never enough for a specific resource.
 - **Clock note:** token expiry is checked with the API server's clock, not the database's (ADR-003 covers booking rules). Acceptable: we issue and verify our own tokens, and a few seconds of skew is irrelevant to a one-hour token.
+
+### Venues, events, and seats (Phase 3)
+
+```
+venues ─┬─< venue_seats            (physical layout, no availability)
+        └─< events ─┬─< price_tiers
+                    └─< event_seats  (copied labels + status/hold_id/held_until)
+```
+
+- **Event creation is one transaction:** insert the event, insert its tiers, then copy every venue seat with a single `INSERT … SELECT` joined to `unnest(sections[], tier_ids[])` to attach tiers. Thousands of rows never travel through Node.
+- **Bulk inserts use array parameters + `unnest`**, so a statement has a fixed number of parameters whatever its size (Postgres allows at most 65,535). In Drizzle the array must be wrapped in `sql.param(...)`; a bare array is spread into `($1, $2, …)`.
+- **Ownership lives in the `WHERE` clause** (ADR-009), backed by composite foreign keys: `events(venue_id, organizer_id) → venues(id, organizer_id)` and `event_seats(event_id, price_tier_id) → price_tiers(event_id, id)`.
+- **Edit and publish are conditional updates**: `UPDATE … WHERE id AND organizer_id AND status = 'draft' [AND starts_at > now()]`. Under concurrency, Postgres makes the second updater wait for the first, then re-checks the `WHERE` against the new row version, so only one publish wins. This is the same "check and write in one statement" idea that Phase 4 compares with row locks.
+- **Effective seat status** is one SQL expression (`src/modules/seats/effective-status.ts`) used by every read: a `held` seat whose `held_until <= now()` reads as `available`.
+- **Public listing** uses keyset pagination on `(starts_at, id)`, served by the partial index `events_published_listing_idx`.
+- **Optional authentication** (`optionalAuthenticate`) on public reads lets an organizer see their own drafts. A token that is present but invalid is still a 401.
+
+**Drizzle pitfall (found by a test):** in single-table selects, Drizzle writes columns **without the table name**. A correlated subquery like `(SELECT count(*) FROM venue_seats WHERE venue_id = ${venues.id})` renders as `WHERE "venue_id" = "id"`, and `"id"` silently resolves to `venue_seats.id`. Use joins, or write table-qualified SQL by hand. Watch for this in Phase 4, where `event_seats` and `holds` both have a `status` column.
 
 ### Health check
 

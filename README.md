@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phase 2 (authentication) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phase 3 (venues, events, seat maps) complete. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -51,6 +51,13 @@ npm test
 | POST | `/v1/auth/register` | none | `{ email, password, role? }`, role is `customer` (default) or `organizer` |
 | POST | `/v1/auth/login` | none | Returns `{ accessToken, tokenType, expiresIn }` |
 | GET | `/v1/me` | Bearer | The current user |
+| POST, GET | `/v1/venues`, `/v1/venues/:id` | organizer | Create and view your venues (`sections → rows → seats`) |
+| POST | `/v1/events` | organizer | Create a draft event with price tiers per section |
+| PATCH | `/v1/events/:id` | organizer (owner) | Edit a draft |
+| POST | `/v1/events/:id/publish` | organizer (owner) | Publish (freezes the event) |
+| GET | `/v1/me/events` | organizer | Your events, drafts included |
+| GET | `/v1/events` | none | Upcoming published events (`?limit=&cursor=`) |
+| GET | `/v1/events/:id`, `/v1/events/:id/seats` | optional | Event detail with seat counts; seat map with effective status |
 
 ## Scripts
 

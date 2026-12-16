@@ -3,3 +3,5 @@
  * is also what `drizzle-kit generate` reads to produce migrations.
  */
 export * from './users.js';
+export * from './venues.js';
+export * from './events.js';

@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
-**Current phase: Phase 3 (Events and seats). Not started.** Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 4 (Reservations). Not started.** Phase 3 is complete on branch `feat/events-seats`, pending PR and CI. Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -11,8 +11,8 @@ Last updated: 2026-12-15
 | 0. Documentation | PRD, ADRs, progress and learning tracking | ✅ Done |
 | 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done |
 | 2. Auth | Users, roles, JWT, ownership checks | ✅ Done |
-| 3. Events and seats | Venues, events, price tiers, seat map | ⏳ Next |
-| 4. Reservations ⭐ | Holds and concurrency (the core) | ⬜ |
+| 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done (PR pending) |
+| 4. Reservations ⭐ | Holds and concurrency (the core) | ⏳ Next |
 | 5. Expiry | Read-time validity, release, cleanup job | ⬜ |
 | 6. Checkout | Idempotency, orders | ⬜ |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ⬜ |
@@ -48,10 +48,13 @@ Last updated: 2026-12-15
 - **Exit:** ✅ Tests for bad credentials, unknown email vs wrong password, missing, malformed, expired, tampered, `alg: none`, wrong-key, wrong issuer/audience, unknown-role tokens, wrong role, deleted account, and **concurrent duplicate sign-up** (verified to fail when the unique constraint is removed). 52/52 tests passing locally. Docker image verified: argon2 loads on Alpine, register → login → `/me` works end to end. ✅ CI green on PR #2: 52/52 tests against the Postgres service, plus the Docker smoke test (the API, which loads argon2's native binary at startup, came up healthy on Alpine).
 - **Moved to Phase 3:** the "another user's resource" test. `/v1/me` is the only protected resource so far, and ownership needs owned resources (events).
 
-### Phase 3: Events and seats
-- [ ] Venues with seat layout; events with price tiers; seats copied from the layout on event creation
-- [ ] Publish (freezes the layout and prices); public listing (cursor pagination); seat map with effective status
-- **Exit:** organizer-ownership tests pass; the seat map reflects effective status (an expired hold shows as available).
+### Phase 3: Events and seats ✅
+- [x] Schema (`0002_create_venues_events_seats`): venues, venue_seats, events, price_tiers, event_seats; composite foreign keys for same-organizer venue and same-event tier; check constraints for publish state and hold columns
+- [x] Venues: compact layout → seats (max 10,000) via one `unnest` insert; private to the organizer
+- [x] Events: transactional create with `INSERT … SELECT` seat copy; draft-only edits; publish via conditional update (database clock)
+- [x] Ownership in queries with 404 for non-owners (ADR-009); `optionalAuthenticate` for public reads
+- [x] Seat map and seat counts via the single `effectiveSeatStatus` expression; keyset-paginated public list
+- **Exit:** ✅ Cross-organizer tests (see, list, edit, publish, create on another's venue), including Phase 2's moved "another user's resource" test. ✅ Expired hold reads as available, with no cleanup job. ✅ 5,000-seat event copies every seat; 10,000-seat venue stored. ✅ Concurrent publish: exactly one wins. **Mutation-tested:** removing the ownership condition, the effective-status rule, or the draft condition each makes its test fail. 87/87 tests passing locally. ⏳ CI on the PR.
 
 ### Phase 4: Reservations ⭐
 - [ ] **Naive implementation plus a concurrency test that proves double booking happens**
@@ -92,5 +95,8 @@ Last updated: 2026-12-15
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
 - Test files run sequentially (shared database). Fine at this size. The suite now takes about 19 s, mostly argon2 hashing in auth tests.
 - No admin creation path yet (by design, until Phase 9).
+- `/v1/me/events` is capped at 200 results, not paginated.
+- Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
+- Venues cannot be edited or deleted; events cannot be deleted (MVP).
 - No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.
