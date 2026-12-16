@@ -11,6 +11,9 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+// Circular import (holds references events, event_seats references holds) is safe: Drizzle
+// resolves references lazily, through the () => holds.id callbacks.
+import { holds } from './holds.js';
 import { users } from './users.js';
 import { venues } from './venues.js';
 
@@ -102,12 +105,20 @@ export const eventSeats = pgTable(
     number: integer('number').notNull(),
     position: integer('position').notNull(),
     status: seatStatus('status').notNull().default('available'),
-    /** The hold currently holding this seat. Foreign key to holds added in Phase 4. */
+    /** The hold currently holding this seat (only while status = 'held'). */
     holdId: uuid('hold_id'),
     heldUntil: timestamp('held_until', { withTimezone: true }),
   },
   (t) => [
     unique('event_seats_location_unique').on(t.eventId, t.section, t.row, t.number),
+    // Target of hold_seats' composite foreign key.
+    unique('event_seats_id_event_id_unique').on(t.id, t.eventId),
+    // A seat can only be held by a hold for the seat's own event.
+    foreignKey({
+      name: 'event_seats_hold_same_event_fk',
+      columns: [t.holdId, t.eventId],
+      foreignColumns: [holds.id, holds.eventId],
+    }).onDelete('restrict'),
     // A seat's price tier must belong to the seat's own event.
     foreignKey({
       name: 'event_seats_tier_same_event_fk',

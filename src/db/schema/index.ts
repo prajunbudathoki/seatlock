@@ -5,3 +5,4 @@
 export * from './users.js';
 export * from './venues.js';
 export * from './events.js';
+export * from './holds.js';
