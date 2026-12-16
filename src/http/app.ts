@@ -5,8 +5,13 @@ import type { Logger } from '../lib/logger.js';
 import { authRouter } from '../modules/auth/auth.routes.js';
 import { createAuthService } from '../modules/auth/auth.service.js';
 import { createTokenService } from '../modules/auth/tokens.js';
+import { createEventsRepository } from '../modules/events/events.repository.js';
+import { eventsRouter } from '../modules/events/events.routes.js';
+import { createEventsService } from '../modules/events/events.service.js';
 import { healthRouter } from '../modules/health/health.routes.js';
 import { createUsersRepository } from '../modules/users/users.repository.js';
+import { createVenuesRepository } from '../modules/venues/venues.repository.js';
+import { venuesRouter } from '../modules/venues/venues.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLogger } from './middleware/request-logger.js';
 
@@ -30,6 +35,8 @@ export function createApp({ config, logger, db }: AppDependencies): Express {
   const tokens = createTokenService(config);
   const users = createUsersRepository(db);
   const auth = createAuthService({ users, tokens });
+  const venues = createVenuesRepository(db);
+  const events = createEventsService({ events: createEventsRepository(db), venues });
 
   const app = express();
   app.disable('x-powered-by');
@@ -43,6 +50,8 @@ export function createApp({ config, logger, db }: AppDependencies): Express {
 
   const v1 = express.Router();
   v1.use(authRouter({ auth, tokens, users }));
+  v1.use(venuesRouter({ tokens, venues }));
+  v1.use(eventsRouter({ tokens, events }));
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.

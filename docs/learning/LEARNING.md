@@ -38,9 +38,17 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | JWT structure and verification | 🟡 | `src/modules/auth/tokens.ts` | Payload is readable by anyone; the signature gives integrity, not secrecy. Pin the algorithm; check `iss`, `aud`, `exp`. |
 | 401 vs 403 | 🟡 | `authenticate.ts` | 401 = we don't know who you are; 403 = we know, and you can't do this. |
 | Layered modules (routes / service / repository) | 🟡 | `src/modules/auth`, `src/modules/users` | Each layer translates errors for the one above (pg 23505 → EmailTakenError → 409). |
+| Ownership in the query (authorization in `WHERE`) | 🟡 | ADR-009, `events.repository.ts` | 404 for non-owners. Mutation test: drop `organizer_id` and another organizer renames your event. |
+| Conditional (compare-and-set) updates | 🟡 | `updateDraft`, `publish` | Check and change in one statement; the second concurrent updater re-checks the `WHERE` after waiting. 5 concurrent publishes give 1 winner. Phase 4 compares this with `FOR UPDATE`. |
+| Composite foreign keys for cross-table invariants | 🟡 | `events_venue_same_organizer_fk`, `event_seats_tier_same_event_fk` | The database rejects an event at someone else's venue even if app code had a bug. |
+| Set-based SQL (`INSERT … SELECT`, `unnest`) | 🟡 | `venues.repository.ts`, `events.repository.ts` | Move data inside Postgres; fixed parameter count regardless of size (65,535 limit). `sql.param()` in Drizzle. |
+| Keyset vs offset pagination | 🟡 | `events/cursor.ts` | `(starts_at, id) > (cursor)` with a tie-breaker; opaque cursor; partial index. |
+| Derived (effective) state defined once | 🟡 | `seats/effective-status.ts` | Expired hold reads as available with no job. Mutation test: using the raw column fails. |
+| ORM-generated SQL can be subtly wrong | 🟡 | `venues.repository.ts` `listOwned` | Unqualified columns in a correlated subquery resolved to the wrong table: seat count 0, no error. Inspect generated SQL with `.toSQL()`. |
 
 ## Revisit list
 
+- Phase 3 walkthrough: explain why five concurrent `POST /publish` calls yield exactly one 200 without any explicit lock (what does the second `UPDATE` do while the first is uncommitted?). This is the bridge to Phase 4.
 - Phase 2 walkthrough: trace a register request from `auth.routes.ts` to the `INSERT` and back, including what happens when two arrive at once. Then explain why `requireRole` alone will not be enough to protect an organizer's event in Phase 3.
 - Phase 1 walkthrough: be able to explain why the error handler must be registered last, and what happens to a request when the database is down (trace it through `/health`).
 - Write a second locking approach yourself before reading the Phase 4 implementation of the conditional `UPDATE`.
@@ -49,5 +57,6 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 ## Session log
 
 - **2026-12-14: Phase 0 design review.** Covered race conditions, row locking, the payment-after-expiry race, read-time expiry, and modeling availability per event. Decisions recorded in ADR-001 to ADR-008.
+- **2026-12-16: Phase 3 venues, events, and seats.** Ownership in queries, composite foreign keys, conditional updates, effective status, keyset pagination. Mutation-tested three guards, and caught a silent Drizzle SQL bug through a failing test.
 - **2026-12-15: Phase 2 auth.** Users, argon2id, JWTs, auth middleware. First concurrency test (duplicate sign-ups), verified by removing the constraint and watching it fail.
 - **2026-12-14: Phase 1 skeleton.** Built the project foundation: config validation, error format, request IDs, pool, migrations, health, graceful shutdown, real-database tests, Docker, CI.

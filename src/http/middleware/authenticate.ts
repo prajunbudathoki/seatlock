@@ -28,9 +28,26 @@ function unauthorized(detail: string, invalidToken: boolean, cause?: unknown): A
 
 /** Requires a valid `Authorization: Bearer <token>` header and sets `req.auth`. */
 export function authenticate(tokens: TokenService): RequestHandler {
+  return verifyBearer(tokens, { required: true });
+}
+
+/**
+ * For public endpoints whose answer depends on who is asking (an organizer sees their own drafts).
+ * No header: continue anonymously. A header that is present but invalid is still a 401: silently
+ * ignoring a bad token would hide client bugs.
+ */
+export function optionalAuthenticate(tokens: TokenService): RequestHandler {
+  return verifyBearer(tokens, { required: false });
+}
+
+function verifyBearer(tokens: TokenService, { required }: { required: boolean }): RequestHandler {
   return async (req, _res, next) => {
     const header = req.headers.authorization;
-    if (!header) throw unauthorized('Missing bearer token', false);
+    if (!header) {
+      if (required) throw unauthorized('Missing bearer token', false);
+      next();
+      return;
+    }
 
     const [scheme, token, ...rest] = header.split(' ');
     if (scheme?.toLowerCase() !== 'bearer' || !token || rest.length > 0) {

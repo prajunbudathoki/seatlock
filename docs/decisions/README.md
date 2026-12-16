@@ -12,6 +12,7 @@ An ADR records one significant decision: the problem, what we chose, what we rej
 | [006](006-business-defaults.md) | Business limits are configuration; money is integer cents | Accepted |
 | [007](007-authentication.md) | Authentication: argon2 passwords and short-lived JWTs | Accepted |
 | [008](008-stack-and-redis-deferral.md) | Core stack, and deferring Redis until measured | Accepted |
+| [009](009-ownership-in-queries.md) | Ownership is enforced inside queries; non-owners get 404 | Accepted |
 
 ## Template
 

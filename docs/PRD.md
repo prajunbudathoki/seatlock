@@ -128,11 +128,14 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 
 ### 6.1 Events and seats
 
-- FR-1: Organizers create venues with a seat layout (sections, rows, seat numbers).
-- FR-2: Organizers create events at their own venues, define price tiers, and assign every seat to a tier.
+- FR-1: Organizers create venues with a seat layout, sent compactly as sections → rows → seat count and expanded by the server into seats numbered 1..n. At most 10,000 seats per venue. Venues cannot be edited after creation (MVP). Venues are private to their organizer.
+- FR-2: Organizers create events at their own venues and define price tiers. **Each tier covers whole sections**, and every section must be covered by exactly one tier (otherwise 422 listing missing and unknown sections). Per-seat price overrides are out of scope.
 - FR-3: Creating an event copies the venue layout into event seats.
 - FR-4: Anyone can list published events (paginated) and view an event's seat map with the **effective status** of each seat.
 - FR-5: Seat-map reads may be slightly stale. The guarantee is enforced at write time, not read time.
+- FR-5a: Only **draft** events can be edited (name, description, start time, time zone). Price tiers are fixed at creation. Publishing requires a start time in the future (database clock) and freezes the event.
+- FR-5b: Another organizer's venue or event behaves as if it did not exist (404) for both reads and writes (ADR-009).
+- FR-5c: The public list shows only published events that have not started, soonest first, with cursor pagination.
 
 ### 6.2 Holds
 
@@ -272,5 +275,5 @@ General admission tickets; real payment gateways; customer or organizer cancella
 
 ## 13. Open questions
 
-- Should organizers be able to block individual seats (for example broken seats) after publishing? *Deferred until Phase 3.*
+- ~~Should organizers be able to block individual seats after publishing?~~ **Decided in Phase 3: no**, out of scope for the MVP.
 - Admin endpoints: which views are actually needed? *Decide in Phase 9.*

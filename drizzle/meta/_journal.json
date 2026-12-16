@@ -15,6 +15,13 @@
       "when": 1797319474482,
       "tag": "0001_create_users",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797416417518,
+      "tag": "0002_create_venues_events_seats",
+      "breakpoints": true
     }
   ]
 }
