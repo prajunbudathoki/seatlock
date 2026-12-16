@@ -45,9 +45,20 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Keyset vs offset pagination | 🟡 | `events/cursor.ts` | `(starts_at, id) > (cursor)` with a tie-breaker; opaque cursor; partial index. |
 | Derived (effective) state defined once | 🟡 | `seats/effective-status.ts` | Expired hold reads as available with no job. Mutation test: using the raw column fails. |
 | ORM-generated SQL can be subtly wrong | 🟡 | `venues.repository.ts` `listOwned` | Unqualified columns in a correlated subquery resolved to the wrong table: seat count 0, no error. Inspect generated SQL with `.toSQL()`. |
+| Check-then-act races (and why a transaction alone doesn't help) | 🟢 | `test/support/naive-hold.ts` | Seen happen: 20/20 "winners". READ COMMITTED + plain `SELECT` = no lock. A cold pool hid the race (1 winner), the way production races hide on quiet machines. |
+| Pessimistic locking (`SELECT … FOR UPDATE`) | 🟢 | `claimWithRowLocks` | Waiters block, then see the committed new version. Mutation: without it, 22/50 won. |
+| Lock ordering and deadlocks | 🟢 | `ORDER BY id`, ADR-010 | Measured with `pg_stat_database.deadlocks`: per-seat locking in request order gave 91 deadlocks; sorted gave 0. The plan's index scan happened to sort anyway, so `ORDER BY` is insurance against plan changes. |
+| Retries as a safety net, not a fix | 🟢 | `src/db/retry.ts` | Retry the whole transaction, with jitter. Retries hid 91 deadlocks behind green tests; without them, 500s. Count what the safety net catches. |
+| Conditional update vs row locks: who pays the extra round trip | 🟢 | `claimWithConditionalUpdate`, ADR-010 | Losers pay an extra query with conditional updates; under contention most requests lose, so row locks were about 15% faster. Expected the opposite; measured, then explained. |
+| Partial unique indexes and their limits | 🟡 | `holds_one_open_per_user_event` | Enforces FR-8 under concurrency, but cannot use `now()`, so stale holds must be expired first. |
+| Invariants as executable queries | 🟢 | `src/db/invariants.ts` | Checked after every race run. Found exactly the 19 stolen seats in the naive demo. |
+| Testing concurrency properly | 🟢 | `holds-concurrency.test.ts` | Real database, real parallelism (pool 25), repeated runs, invariant check, mutation tests to prove the test can fail. A timed-out test's leftovers polluted the next test. |
+| Benchmarking honestly | 🟡 | `scripts/bench-holds.ts` | Warm-up round, alternated order, two full runs, variance reported, machine stated, relative claims only. |
+| Reviewing generated migrations | 🟢 | `drizzle/0003_create_holds.sql` | drizzle-kit ordered a foreign key before the unique constraint it needs; caught by running it before commit. |
 
 ## Revisit list
 
+- Phase 4 walkthrough: with two users requesting {A12, A13} and {A13, A12}, narrate both transactions statement by statement under `claimWithRowLocks`, and then under the "lock one seat at a time" experiment. Where exactly does the deadlock form, and how does Postgres resolve it?
 - Phase 3 walkthrough: explain why five concurrent `POST /publish` calls yield exactly one 200 without any explicit lock (what does the second `UPDATE` do while the first is uncommitted?). This is the bridge to Phase 4.
 - Phase 2 walkthrough: trace a register request from `auth.routes.ts` to the `INSERT` and back, including what happens when two arrive at once. Then explain why `requireRole` alone will not be enough to protect an organizer's event in Phase 3.
 - Phase 1 walkthrough: be able to explain why the error handler must be registered last, and what happens to a request when the database is down (trace it through `/health`).
@@ -57,6 +68,7 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 ## Session log
 
 - **2026-12-14: Phase 0 design review.** Covered race conditions, row locking, the payment-after-expiry race, read-time expiry, and modeling availability per event. Decisions recorded in ADR-001 to ADR-008.
+- **2026-12-16: Phase 4 seat holds.** Broke it first (naive: 20/20 winners), fixed with sorted row locks, proved with 100×50-user races and an invariant checker, measured deadlocks, compared against conditional updates (ADR-010).
 - **2026-12-16: Phase 3 venues, events, and seats.** Ownership in queries, composite foreign keys, conditional updates, effective status, keyset pagination. Mutation-tested three guards, and caught a silent Drizzle SQL bug through a failing test.
 - **2026-12-15: Phase 2 auth.** Users, argon2id, JWTs, auth middleware. First concurrency test (duplicate sign-ups), verified by removing the constraint and watching it fail.
 - **2026-12-14: Phase 1 skeleton.** Built the project foundation: config validation, error format, request IDs, pool, migrations, health, graceful shutdown, real-database tests, Docker, CI.

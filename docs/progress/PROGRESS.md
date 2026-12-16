@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-16
 
-**Current phase: Phase 4 (Reservations). Not started.** Phase 3 is complete on branch `feat/events-seats`, pending PR and CI. Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 5 (Expiry). Not started.** Phase 4 is complete on branch `feat/reservations`, pending PR and CI. Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -11,9 +11,9 @@ Last updated: 2026-12-16
 | 0. Documentation | PRD, ADRs, progress and learning tracking | ✅ Done |
 | 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done |
 | 2. Auth | Users, roles, JWT, ownership checks | ✅ Done |
-| 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done (PR pending) |
-| 4. Reservations ⭐ | Holds and concurrency (the core) | ⏳ Next |
-| 5. Expiry | Read-time validity, release, cleanup job | ⬜ |
+| 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done |
+| 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done (PR pending) |
+| 5. Expiry | Read-time validity, release, cleanup job | ⏳ Next |
 | 6. Checkout | Idempotency, orders | ⬜ |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ⬜ |
 | 8. Observability and load | Metrics, k6, performance report | ⬜ |
@@ -54,15 +54,17 @@ Last updated: 2026-12-16
 - [x] Events: transactional create with `INSERT … SELECT` seat copy; draft-only edits; publish via conditional update (database clock)
 - [x] Ownership in queries with 404 for non-owners (ADR-009); `optionalAuthenticate` for public reads
 - [x] Seat map and seat counts via the single `effectiveSeatStatus` expression; keyset-paginated public list
-- **Exit:** ✅ Cross-organizer tests (see, list, edit, publish, create on another's venue), including Phase 2's moved "another user's resource" test. ✅ Expired hold reads as available, with no cleanup job. ✅ 5,000-seat event copies every seat; 10,000-seat venue stored. ✅ Concurrent publish: exactly one wins. **Mutation-tested:** removing the ownership condition, the effective-status rule, or the draft condition each makes its test fail. 87/87 tests passing locally. ⏳ CI on the PR.
+- **Exit:** ✅ Cross-organizer tests (see, list, edit, publish, create on another's venue), including Phase 2's moved "another user's resource" test. ✅ Expired hold reads as available, with no cleanup job. ✅ 5,000-seat event copies every seat; 10,000-seat venue stored. ✅ Concurrent publish: exactly one wins. **Mutation-tested:** removing the ownership condition, the effective-status rule, or the draft condition each makes its test fail. 87/87 tests passing locally. ✅ CI green on PR #3 (87/87 against the Postgres service, plus the Docker smoke test).
 
-### Phase 4: Reservations ⭐
-- [ ] **Naive implementation plus a concurrency test that proves double booking happens**
-- [ ] ADR-002 implementation: sorted `FOR UPDATE`, all-or-nothing, per-user limits, deadlock retry
-- [ ] Opposite-order multi-seat test; test with the cleanup job running concurrently
-- [ ] Alternative: conditional `UPDATE`, benchmarked against the locking version
-- [ ] Invariant-check script
-- **Exit:** 100-way race gives exactly 1 winner across 100 runs; no 500s or partial holds; invariants hold.
+### Phase 4: Reservations ⭐ ✅
+- [x] Schema (`0003_create_holds`): `holds`, `hold_seats`; FR-8 partial unique index; composite foreign keys so holds and seats cannot cross events (migration hand-reordered after drizzle-kit emitted an invalid order)
+- [x] **Naive implementation plus a test proving it double-books** (`test/support/naive-hold.ts`): 20/20 winners with a 50 ms gap. Without any artificial gap and with a warmed pool: 7–20/20 winners. With a cold pool the race was hidden (1 winner).
+- [x] ADR-002 implementation: sorted `FOR UPDATE`, all-or-nothing, FR-8 (with self-expiry of stale own holds), whole-transaction retry on 40P01/40001, `lock_timeout` → 503
+- [x] Endpoints: `POST /v1/events/:id/holds`, `GET /v1/holds/:id` (owner-only; effective hold status)
+- [x] Opposite-order and random-crowd concurrency tests; invariant checker (`src/db/invariants.ts`, `npm run check:invariants`)
+- [x] Alternative: conditional `UPDATE`, same tests, benchmarked (`npm run bench:holds`). Decision recorded in ADR-010: keep row locks.
+- [ ] *Moved to Phase 5:* the test with the cleanup job running concurrently (the job does not exist yet).
+- **Exit:** ✅ 50-user race, exactly 1 winner, **100 consecutive runs** (both strategies). ✅ No 500s, no partial holds, 0 deadlocks (counted via `pg_stat_database`). ✅ Invariants hold after every run. **Mutation-tested:** without `FOR UPDATE`, 22/50 won; conditional update without its availability check, 50/50 won; locking in request order caused 91 deadlocks (hidden by retries, 500s without them). 122/122 tests passing locally. ⏳ CI on the PR.
 
 ### Phase 5: Expiry
 - [ ] Release endpoint; cleanup job (ADR-004)
@@ -98,5 +100,9 @@ Last updated: 2026-12-16
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
+- Holds cannot be released early yet (Phase 5). Stale seat and hold rows are only corrected lazily, when the same user holds again or someone takes the seat (cleanup job in Phase 5).
+- Hold creation is not idempotent yet (Phase 6). FR-8's 409 includes the existing `holdId` as a stopgap.
+- Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
+- The test suite now takes about 53 s (race tests about 6 s at the default `RACE_RUNS=20`).
 - No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

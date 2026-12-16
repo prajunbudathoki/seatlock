@@ -4,6 +4,11 @@ import type { Config } from '../config/env.js';
 import type { Logger } from '../lib/logger.js';
 import * as schema from './schema/index.js';
 
+/** The `tx` handle inside `db.orm.transaction(async (tx) => ...)`. */
+export type Transaction = Parameters<
+  Parameters<NodePgDatabase<typeof schema>['transaction']>[0]
+>[0];
+
 export interface Database {
   /** Raw connection pool: used for health checks and shutdown. */
   pool: pg.Pool;

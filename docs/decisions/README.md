@@ -13,6 +13,7 @@ An ADR records one significant decision: the problem, what we chose, what we rej
 | [007](007-authentication.md) | Authentication: argon2 passwords and short-lived JWTs | Accepted |
 | [008](008-stack-and-redis-deferral.md) | Core stack, and deferring Redis until measured | Accepted |
 | [009](009-ownership-in-queries.md) | Ownership is enforced inside queries; non-owners get 404 | Accepted |
+| [010](010-seat-claim-strategy-comparison.md) | Keep row locks for claiming seats, after measuring the alternative | Accepted (confirms 002) |
 
 ## Template
 

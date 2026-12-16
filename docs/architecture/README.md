@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Last updated: 2026-12-16 (end of Phase 3)
+Last updated: 2026-12-16 (end of Phase 4)
 
 ## Shape
 
@@ -21,8 +21,10 @@ src/
   config/env.ts          Environment variables, validated with Zod at startup
   lib/logger.ts          pino logger (JSON in production, pretty in development)
   db/
-    client.ts            pg connection pool + Drizzle instance
-    errors.ts            Recognise Postgres constraint violations (e.g. unique 23505)
+    client.ts            pg connection pool + Drizzle instance; Transaction type
+    errors.ts            Recognise Postgres errors (unique 23505, deadlock 40P01, serialization 40001, lock timeout 55P03)
+    retry.ts             Re-run a whole transaction on deadlock / serialization failure, with jittered backoff
+    invariants.ts        The core guarantees as queries that must return no rows (npm run check:invariants)
     schema/              Drizzle table definitions (source for generated migrations)
     migrator.ts          Applies pending migrations
     migrate.ts           CLI entry for migrations
@@ -37,6 +39,7 @@ src/
     venues/              layout validation and expansion, venues repository and routes
     events/              event create/edit/publish, public listing (cursor), seat map
     seats/               effectiveSeatStatus: the single definition of seat availability
+    holds/               seat claiming (row locks; conditional update as the measured alternative), holds API
 drizzle/                 Generated SQL migrations (committed, reviewed)
 test/
   unit/                  No database needed
@@ -108,6 +111,39 @@ venues ─┬─< venue_seats            (physical layout, no availability)
 - **Optional authentication** (`optionalAuthenticate`) on public reads lets an organizer see their own drafts. A token that is present but invalid is still a 401.
 
 **Drizzle pitfall (found by a test):** in single-table selects, Drizzle writes columns **without the table name**. A correlated subquery like `(SELECT count(*) FROM venue_seats WHERE venue_id = ${venues.id})` renders as `WHERE "venue_id" = "id"`, and `"id"` silently resolves to `venue_seats.id`. Use joins, or write table-qualified SQL by hand. Watch for this in Phase 4, where `event_seats` and `holds` both have a `status` column.
+
+### Seat holds (Phase 4)
+
+One transaction per hold request (`holds.service.ts`):
+
+```
+SET LOCAL lock_timeout = '3s'
+event published and not started?                         → 404 / 422
+mark MY expired 'active' holds for this event 'expired'  (the FR-8 index cannot see the clock)
+INSERT hold                                              → unique index: one open hold per user per event → 409
+claimSeats(tx, …)                                        → unknown seats 422 / unavailable 409
+INSERT hold_seats                                        (history + basis of the invariant check)
+COMMIT
+```
+
+Any rejection throws inside the transaction, so the hold row rolls back too. The whole transaction re-runs on deadlock or serialization failure (`withTransactionRetry`, 3 attempts).
+
+**`claimWithRowLocks`** (production, ADR-002 / ADR-010):
+
+```sql
+SELECT id, <effective status> FROM event_seats
+ WHERE event_id = $1 AND id IN (...) ORDER BY id FOR UPDATE;   -- lock in a global order
+-- all available? then:
+UPDATE event_seats SET status = 'held', hold_id = $h, held_until = $exp WHERE ...;
+```
+
+A concurrent request for any of the same seats blocks on the `FOR UPDATE` until the first commits, then sees the row's new committed version (`held`) and gets 409.
+
+**Schema** (`0003_create_holds`): `holds`, `hold_seats(hold_id, event_seat_id, event_id)`. Composite foreign keys make the database reject any hold, hold seat, or seat reference that crosses events. The FR-8 partial unique index is `holds_one_open_per_user_event`.
+
+**Proof** (`test/integration/holds-concurrency.test.ts`, every strategy): 50-user race for one seat with exactly one winner (`RACE_RUNS` runs; 100 verified), opposite-order pairs, random crowds, and the invariant checker after every run. `test/integration/holds-naive.test.ts` keeps the deliberately broken check-then-act version (in `test/support/`) to show it double-booking.
+
+**Migration note:** drizzle-kit emitted `0003` with a unique constraint *after* the foreign key that references it. Postgres rejected it, so the file was reordered by hand (with a comment). Always run a generated migration before committing it.
 
 ### Health check
 
