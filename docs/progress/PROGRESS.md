@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 
-**Current phase: Phase 5 (Expiry). Not started.** Phase 4 is complete on branch `feat/reservations`, pending PR and CI. Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 5 (Expiry). Implemented on `feat/expiry`, awaiting PR and CI.** Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -12,8 +12,8 @@ Last updated: 2026-12-16
 | 1. Skeleton | Tooling, Docker, migrations, test harness, CI | ✅ Done |
 | 2. Auth | Users, roles, JWT, ownership checks | ✅ Done |
 | 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done |
-| 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done (PR pending) |
-| 5. Expiry | Read-time validity, release, cleanup job | ⏳ Next |
+| 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
+| 5. Expiry | Read-time validity, release, cleanup job | 🔄 In review |
 | 6. Checkout | Idempotency, orders | ⬜ |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ⬜ |
 | 8. Observability and load | Metrics, k6, performance report | ⬜ |
@@ -63,12 +63,16 @@ Last updated: 2026-12-16
 - [x] Endpoints: `POST /v1/events/:id/holds`, `GET /v1/holds/:id` (owner-only; effective hold status)
 - [x] Opposite-order and random-crowd concurrency tests; invariant checker (`src/db/invariants.ts`, `npm run check:invariants`)
 - [x] Alternative: conditional `UPDATE`, same tests, benchmarked (`npm run bench:holds`). Decision recorded in ADR-010: keep row locks.
-- [ ] *Moved to Phase 5:* the test with the cleanup job running concurrently (the job does not exist yet).
-- **Exit:** ✅ 50-user race, exactly 1 winner, **100 consecutive runs** (both strategies). ✅ No 500s, no partial holds, 0 deadlocks (counted via `pg_stat_database`). ✅ Invariants hold after every run. **Mutation-tested:** without `FOR UPDATE`, 22/50 won; conditional update without its availability check, 50/50 won; locking in request order caused 91 deadlocks (hidden by retries, 500s without them). 122/122 tests passing locally. ⏳ CI on the PR.
+- [x] *Moved to Phase 5:* the test with the cleanup job running concurrently. Done there (`expiry-concurrency.test.ts`).
+- **Exit:** ✅ 50-user race, exactly 1 winner, **100 consecutive runs** (both strategies). ✅ No 500s, no partial holds, 0 deadlocks (counted via `pg_stat_database`). ✅ Invariants hold after every run. **Mutation-tested:** without `FOR UPDATE`, 22/50 won; conditional update without its availability check, 50/50 won; locking in request order caused 91 deadlocks (hidden by retries, 500s without them). 122/122 tests passing locally. ✅ CI green on PR #4 and `master` (122/122, race tests included). On CI the naive demo showed 7/20 winners (versus 20/20 locally): less overlap on CI hardware, still a clear double booking.
 
-### Phase 5: Expiry
-- [ ] Release endpoint; cleanup job (ADR-004)
-- **Exit:** with the job disabled, an expired seat can be held again; the job is safe to run concurrently.
+### Phase 5: Expiry 🔄
+- [x] `0004_expiry_indexes`: partial indexes for the sweeper's scans and for "seats of hold X"
+- [x] `DELETE /v1/holds/:id` (FR-9): seats-first lock order, idempotent (204 for released or expired), 409 for `payment_pending`, 404 for others' holds. `GET /v1/holds/:id` unchanged.
+- [x] Expiry sweeper (`expiry-sweeper.ts`): batched `ORDER BY id … FOR UPDATE SKIP LOCKED` statements, seats then holds; never changes a `payment_pending` hold's status; non-overlapping schedule; errors logged; graceful shutdown waits for it; `EXPIRY_SWEEP_INTERVAL_MS=0` disables it
+- [x] ADR-011 (lock order across transactions; the sweeper), refining ADR-004
+- [x] Naive demo stabilised: pool warmed before the race (CI had shown 7/20 with a cold pool)
+- **Exit:** ✅ With no sweeper, an expired seat is held by the next customer (PRD §11 #3). ✅ Sweeper safe to run concurrently: 4 sweepers split 10 seats and 5 holds with no double count. ✅ Sweeper flat out against 50 customers on the same rows, 10 runs: no 5xx, no double booking, invariants hold, 0 deadlocks (`pg_stat_database`). ✅ Release racing 20 grabbers, 15 runs: at most one grabber wins per run, and grabbers do win (the race is real). **Mutation-tested:** sweeper without `ORDER BY` and `SKIP LOCKED` → deadlocks in 2 of 3 runs; either guard alone → 0 (ADR-011). 136/136 tests passing locally. ⬜ CI.
 
 ### Phase 6: Checkout and idempotency
 - [ ] Idempotency-key storage and middleware (PRD §8); orders with price snapshots; hold moves to `payment_pending` with extended expiry
@@ -100,9 +104,11 @@ Last updated: 2026-12-16
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
-- Holds cannot be released early yet (Phase 5). Stale seat and hold rows are only corrected lazily, when the same user holds again or someone takes the seat (cleanup job in Phase 5).
+- Stored seat and hold rows can be stale for up to one sweep interval (30 s default), longer for rows the sweeper skipped because a request had them locked. Correctness never depends on them (ADR-004); direct SQL readers must use effective status.
+- The sweeper runs in every API instance. That is safe (`SKIP LOCKED`) but redundant work with many instances. Revisit with pg-boss if a job ever needs to run exactly once.
+- Hold creation locks the user's own stale hold rows before seats, the one exception to ADR-011's lock order. A same-user, same-millisecond release + create could deadlock; Postgres detects it and the transaction retries.
 - Hold creation is not idempotent yet (Phase 6). FR-8's 409 includes the existing `holdId` as a stopgap.
 - Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
-- The test suite now takes about 53 s (race tests about 6 s at the default `RACE_RUNS=20`).
+- The test suite now takes about 60 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s).
 - No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.
