@@ -29,6 +29,13 @@
       "when": 1797418007828,
       "tag": "0003_create_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797474043240,
+      "tag": "0004_expiry_indexes",
+      "breakpoints": true
     }
   ]
 }

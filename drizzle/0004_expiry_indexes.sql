@@ -1,0 +1,3 @@
+CREATE INDEX "event_seats_held_until_idx" ON "event_seats" USING btree ("held_until") WHERE "event_seats"."status" = 'held';--> statement-breakpoint
+CREATE INDEX "event_seats_hold_id_idx" ON "event_seats" USING btree ("hold_id") WHERE "event_seats"."hold_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "holds_active_expires_at_idx" ON "holds" USING btree ("expires_at") WHERE "holds"."status" = 'active';
