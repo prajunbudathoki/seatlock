@@ -22,6 +22,12 @@ export function holdsRouter(deps: {
     res.status(201).location(`/v1/holds/${hold.id}`).json({ hold });
   });
 
+  router.delete('/holds/:id', authenticate(deps.tokens), async (req, res) => {
+    const { userId } = requireAuth(req);
+    await deps.holds.release(userId, parseIdParam(req.params.id, 'Hold'));
+    res.status(204).end();
+  });
+
   router.get('/holds/:id', authenticate(deps.tokens), async (req, res) => {
     const { userId } = requireAuth(req);
     res.json({ hold: await deps.holds.get(userId, parseIdParam(req.params.id, 'Hold')) });
