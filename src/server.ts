@@ -3,6 +3,7 @@ import { loadConfig } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { createApp } from './http/app.js';
 import { createLogger } from './lib/logger.js';
+import { startExpirySweeper } from './modules/holds/expiry-sweeper.js';
 
 const config = loadConfig();
 const logger = createLogger(config);
@@ -12,6 +13,17 @@ const app = createApp({ config, logger, db });
 const server: Server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT, env: config.NODE_ENV }, 'SeatLock API listening');
 });
+
+// Housekeeping only (ADR-004): EXPIRY_SWEEP_INTERVAL_MS=0 turns it off without affecting correctness.
+const sweeper =
+  config.EXPIRY_SWEEP_INTERVAL_MS > 0
+    ? startExpirySweeper({
+        db,
+        logger,
+        intervalMs: config.EXPIRY_SWEEP_INTERVAL_MS,
+        batchSize: config.EXPIRY_SWEEP_BATCH_SIZE,
+      })
+    : undefined;
 
 /**
  * Graceful shutdown. On SIGTERM (Docker stop, deploys) or SIGINT (Ctrl+C):
@@ -33,9 +45,11 @@ function shutdown(signal: NodeJS.Signals): void {
   forceExit.unref();
 
   server.close((serverErr) => {
-    db.close()
+    // Let a sweep in progress finish before closing the pool it is using.
+    Promise.resolve(sweeper?.stop())
+      .then(() => db.close())
       .catch((dbErr: unknown) => {
-        logger.error({ err: dbErr }, 'error closing database pool');
+        logger.error({ err: dbErr }, 'error stopping sweeper or closing database pool');
       })
       .finally(() => {
         if (serverErr) logger.error({ err: serverErr }, 'error closing HTTP server');
