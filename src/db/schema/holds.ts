@@ -52,6 +52,10 @@ export const holds = pgTable(
       .on(t.userId, t.eventId)
       .where(sql`${t.status} IN ('active', 'payment_pending')`),
     index('holds_event_id_idx').on(t.eventId),
+    // Expiry sweeper: active holds whose time is up.
+    index('holds_active_expires_at_idx')
+      .on(t.expiresAt)
+      .where(sql`${t.status} = 'active'`),
     // Target of composite foreign keys: lets the database check that seats and holds belong to
     // the same event.
     unique('holds_id_event_id_unique').on(t.id, t.eventId),

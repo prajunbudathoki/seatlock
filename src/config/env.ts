@@ -25,6 +25,10 @@ const envSchema = z.object({
   HOLD_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(600),
   MAX_SEATS_PER_HOLD: z.coerce.number().int().min(1).max(50).default(8),
 
+  /** Expiry sweeper (ADR-004, ADR-011). 0 disables it: correctness never depends on it. */
+  EXPIRY_SWEEP_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
+  EXPIRY_SWEEP_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(500),
+
   /** How long graceful shutdown may take before the process is forced to exit (ms). */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
 });

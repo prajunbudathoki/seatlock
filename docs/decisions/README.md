@@ -7,13 +7,14 @@ An ADR records one significant decision: the problem, what we chose, what we rej
 | [001](001-seat-hold-data-model.md) | Seat hold data model: stored status with timestamp-derived validity | Accepted |
 | [002](002-seat-locking-strategy.md) | Seat locking: pessimistic row locks in sorted order | Accepted |
 | [003](003-database-clock.md) | The database clock decides all time-based rules | Accepted |
-| [004](004-expiry-cleanup-job.md) | Expiry cleanup is housekeeping, not correctness | Accepted |
+| [004](004-expiry-cleanup-job.md) | Expiry cleanup is housekeeping, not correctness | Accepted (refined by 011) |
 | [005](005-checkout-and-late-payments.md) | Checkout extends holds; late payments are re-validated or refunded | Accepted |
 | [006](006-business-defaults.md) | Business limits are configuration; money is integer cents | Accepted |
 | [007](007-authentication.md) | Authentication: argon2 passwords and short-lived JWTs | Accepted |
 | [008](008-stack-and-redis-deferral.md) | Core stack, and deferring Redis until measured | Accepted |
 | [009](009-ownership-in-queries.md) | Ownership is enforced inside queries; non-owners get 404 | Accepted |
 | [010](010-seat-claim-strategy-comparison.md) | Keep row locks for claiming seats, after measuring the alternative | Accepted (confirms 002) |
+| [011](011-lock-order-and-expiry-sweeper.md) | One lock order across transactions, and a SKIP LOCKED expiry sweeper | Accepted (refines 004) |
 
 ## Template
 

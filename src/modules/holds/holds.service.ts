@@ -16,6 +16,13 @@ class HoldRejected extends Error {
   }
 }
 
+function cannotRelease(status: string): AppError {
+  return new AppError(409, 'Hold cannot be released', {
+    type: '/problems/hold-not-releasable',
+    detail: `The hold is ${status.replace('_', ' ')}; only active holds can be released.`,
+  });
+}
+
 function rejectionFor(outcome: Exclude<ClaimOutcome, { kind: 'claimed' }>): AppError {
   if (outcome.kind === 'unknown-seats') {
     return new AppError(422, 'Seats not found in this event', {
@@ -105,6 +112,37 @@ export function createHoldsService(deps: {
       const hold = await holds.findOwned(userId, holdId);
       if (!hold) throw new Error('hold vanished after creation');
       return hold;
+    },
+
+    /**
+     * Gives the seats back now instead of at expiry (FR-9). Idempotent: releasing a hold that is
+     * already released or expired succeeds, because "I no longer hold these seats" is true.
+     */
+    async release(userId: string, holdId: string): Promise<void> {
+      const status = await holds.ownedEffectiveStatus(userId, holdId);
+      if (!status) throw notFound('Hold');
+      if (status === 'released' || status === 'expired') return;
+      if (status !== 'active') throw cannotRelease(status);
+
+      const released = await withTransactionRetry(
+        () =>
+          db.orm.transaction(async (tx) => {
+            await tx.execute(`SET LOCAL lock_timeout = '3s'`);
+            await holds.lockSeatsOfHold(tx, holdId); // seats first (ADR-011)...
+            if (!(await holds.markReleased(tx, userId, holdId))) return false; // ...then the hold
+            const freed = await holds.freeSeatsOfHold(tx, holdId);
+            logger.info({ holdId, seats: freed }, 'hold released');
+            return true;
+          }),
+        { logger },
+      );
+      if (released) return;
+
+      // The hold changed between our first read and the update (it expired, or checkout
+      // started). Look again to answer correctly.
+      const now = await holds.ownedEffectiveStatus(userId, holdId);
+      if (now === 'released' || now === 'expired') return;
+      throw cannotRelease(now ?? 'unknown');
     },
 
     async get(userId: string, holdId: string): Promise<HoldDetail> {

@@ -143,6 +143,27 @@ A concurrent request for any of the same seats blocks on the `FOR UPDATE` until 
 
 **Proof** (`test/integration/holds-concurrency.test.ts`, every strategy): 50-user race for one seat with exactly one winner (`RACE_RUNS` runs; 100 verified), opposite-order pairs, random crowds, and the invariant checker after every run. `test/integration/holds-naive.test.ts` keeps the deliberately broken check-then-act version (in `test/support/`) to show it double-booking.
 
+### Release and expiry (Phase 5, ADR-004 / ADR-011)
+
+**Expiry needs no code path at all.** A hold stops blocking its seats the instant `held_until <= now()`, because every availability check uses effective status (ADR-001). Phase 5 adds only release and tidying.
+
+**Release** (`DELETE /v1/holds/:id`, `holds.service.ts#release`):
+
+```
+effective status: not mine → 404 · released/expired → 204 (idempotent) · payment_pending → 409
+BEGIN; SET LOCAL lock_timeout = '3s'
+SELECT id FROM event_seats WHERE hold_id = $h ORDER BY id FOR UPDATE   -- seats first (ADR-011)
+UPDATE holds SET status = 'released' WHERE id = $h AND user_id = $u AND status = 'active' AND expires_at > now()
+UPDATE event_seats SET status = 'available', hold_id = NULL, held_until = NULL WHERE hold_id = $h
+COMMIT
+```
+
+If the hold changed between the first read and the `UPDATE` (it expired, or checkout started), the `UPDATE` matches nothing and a re-read decides between 204 and 409.
+
+**Lock order across transactions:** seats in ID order, then the hold row. Anything that changes a hold together with its seats (release now; checkout and confirmation later) follows it. Hold creation's one exception is described in ADR-011.
+
+**Expiry sweeper** (`expiry-sweeper.ts`, started in `server.ts`): every `EXPIRY_SWEEP_INTERVAL_MS` (`0` = off), batches of `EXPIRY_SWEEP_BATCH_SIZE`, each one short statement `WITH … ORDER BY id LIMIT n FOR UPDATE SKIP LOCKED UPDATE …`: seats first, then holds. It skips locked rows instead of waiting, so it never delays a request and several instances can sweep at once. It frees expired seats of `payment_pending` holds but leaves their status to the payment. Partial indexes from `0004_expiry_indexes` keep its scans and release's `WHERE hold_id = $1` cheap.
+
 **Migration note:** drizzle-kit emitted `0003` with a unique constraint *after* the foreign key that references it. Postgres rejected it, so the file was reordered by hand (with a comment). Always run a generated migration before committing it.
 
 ### Health check
@@ -151,7 +172,7 @@ A concurrent request for any of the same seats blocks on the `FOR UPDATE` until 
 
 ### Graceful shutdown
 
-On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
+On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, wait for a sweep in progress, close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
 
 ## Testing strategy
 

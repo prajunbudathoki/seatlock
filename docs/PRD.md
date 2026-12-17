@@ -142,7 +142,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - FR-6: A customer holds 1–8 seats of one published event in a single request.
 - FR-7: **All or nothing.** If any requested seat is not effectively available, no seat is held and the response lists the unavailable seats.
 - FR-8: A user may have at most **one active or payment_pending hold per event**. (A payment stuck in `unknown` therefore blocks that user from a new hold on that event until reconciliation resolves it. This is accepted for the MVP.)
-- FR-9: Users can view and release their own holds.
+- FR-9: Users can view and release their own holds. Release is idempotent: releasing a hold that is already released or expired returns success. A `payment_pending` hold cannot be released (409); its outcome belongs to the payment (ADR-005).
 - FR-10: Two concurrent holds can never both succeed on the same seat (ADR-002, verified in ADR-010).
 - FR-10a: A hold request that waits more than 3 s for seat locks fails with `503` and `Retry-After: 1` rather than hanging.
 - FR-10b: The `Idempotency-Key` on hold creation (§8) is implemented with the idempotency layer in Phase 6. Until then, a retried hold request gets `409 active-hold-exists` with the existing `holdId` (FR-8), so the client can recover.
@@ -150,7 +150,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 ### 6.3 Expiry
 
 - FR-11: A hold is valid only while `expires_at > now()` (database clock). Every query that checks availability or validity must apply this rule.
-- FR-12: A background job resets expired seats to `available` and marks expired `active` holds as `expired`. It is **housekeeping only**. The system stays correct if the job is stopped (ADR-004).
+- FR-12: A background job resets expired seats to `available` and marks expired `active` holds as `expired`. It is **housekeeping only**. The system stays correct if the job is stopped (ADR-004). It never waits on request locks and is safe to run on several instances at once (ADR-011).
 
 ### 6.4 Checkout
 

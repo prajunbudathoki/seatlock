@@ -1,6 +1,6 @@
 # ADR-004: Expiry cleanup is housekeeping, not correctness
 
-- Status: Accepted
+- Status: Accepted (refined by [ADR-011](011-lock-order-and-expiry-sweeper.md): batched `SKIP LOCKED` statements; frees expired seats of `payment_pending` holds but never changes their status)
 - Date: 2026-12-14
 
 ## Context

@@ -55,8 +55,18 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Testing concurrency properly | 🟢 | `holds-concurrency.test.ts` | Real database, real parallelism (pool 25), repeated runs, invariant check, mutation tests to prove the test can fail. A timed-out test's leftovers polluted the next test. |
 | Benchmarking honestly | 🟡 | `scripts/bench-holds.ts` | Warm-up round, alternated order, two full runs, variance reported, machine stated, relative claims only. |
 | Reviewing generated migrations | 🟢 | `drizzle/0003_create_holds.sql` | drizzle-kit ordered a foreign key before the unique constraint it needs; caught by running it before commit. |
+| `FOR UPDATE SKIP LOCKED` (work-queue locking) | 🟡 | `expiry-sweeper.ts`, ADR-011 | Take the rows nobody else is using; never wait. Lets background work stay out of requests' way and lets several workers split a queue. |
+| Lock order *across* different transactions | 🟡 | ADR-011, `holds.service.ts#release` | Sorting within one query isn't enough once two kinds of transaction lock two tables. Rule: seats in ID order, then the hold. Known exception documented, not hidden. |
+| Two guards, one failure | 🟢 | ADR-011 evidence | Without `ORDER BY` *and* `SKIP LOCKED`, deadlocks in 2 of 3 runs; either alone gave 0. Keep both: they protect against different things. One run with 0 deadlocks proves nothing; repeat. |
+| Batching long-running maintenance | 🟡 | `sweepExpiredHolds` | Many short transactions instead of one long one: short lock times, bounded work per statement. |
+| Idempotent DELETE | 🟡 | `DELETE /v1/holds/:id` | Releasing twice, or releasing an expired hold, is 204: the client's goal ("not holding this") is met. A state where release would be wrong (`payment_pending`) is 409, not 204. |
+| Background jobs inside the app process | 🟡 | `startExpirySweeper`, `server.ts` | `setTimeout` chain, not `setInterval` (no overlap); `unref`; log, don't crash; shutdown waits for the run. Started in `server.ts` so tests never get a hidden timer. |
+| Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 5 walkthrough: a seat's hold has just expired. A customer is claiming it while the sweeper's batch reaches the same row. Narrate both orders (customer first, sweeper first) and explain why the seat never ends up `available` under a live hold. Hint: what does Postgres do with the sweeper's `WHERE` after the row lock is released?
+- Phase 5: why did removing only `SKIP LOCKED` still give 0 deadlocks? What would the sweeper do to customer latency in that version?
 
 - Phase 4 walkthrough: with two users requesting {A12, A13} and {A13, A12}, narrate both transactions statement by statement under `claimWithRowLocks`, and then under the "lock one seat at a time" experiment. Where exactly does the deadlock form, and how does Postgres resolve it?
 - Phase 3 walkthrough: explain why five concurrent `POST /publish` calls yield exactly one 200 without any explicit lock (what does the second `UPDATE` do while the first is uncommitted?). This is the bridge to Phase 4.
@@ -66,6 +76,8 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-17: Phase 5 expiry.** Release with seats-first lock order; batched `SKIP LOCKED` sweeper; proved correctness with the sweeper off and deadlock-freedom with it flat out; mutation tests showed which guard does what (ADR-011).
 
 - **2026-12-14: Phase 0 design review.** Covered race conditions, row locking, the payment-after-expiry race, read-time expiry, and modeling availability per event. Decisions recorded in ADR-001 to ADR-008.
 - **2026-12-16: Phase 4 seat holds.** Broke it first (naive: 20/20 winners), fixed with sorted row locks, proved with 100×50-user races and an invariant checker, measured deadlocks, compared against conditional updates (ADR-010).

@@ -82,6 +82,56 @@ export function createHoldsRepository(db: Database) {
         .values(seatIds.map((eventSeatId) => ({ holdId, eventSeatId, eventId })));
     },
 
+    /** The caller's hold status as the outside world should see it, or undefined if not theirs. */
+    async ownedEffectiveStatus(userId: string, holdId: string): Promise<HoldStatus | undefined> {
+      const [hold] = await db.orm
+        .select({ status: effectiveHoldStatus })
+        .from(holds)
+        .where(and(eq(holds.id, holdId), eq(holds.userId, userId)));
+      return hold?.status;
+    },
+
+    /**
+     * Locks every seat this hold currently holds, in id order. ADR-011: a transaction that
+     * locks seats AND a hold row always takes the seats first, in id order, so it can never form
+     * a cycle with hold creation (which also locks seats in id order).
+     */
+    async lockSeatsOfHold(tx: Transaction, holdId: string): Promise<void> {
+      await tx
+        .select({ id: eventSeats.id })
+        .from(eventSeats)
+        .where(eq(eventSeats.holdId, holdId))
+        .orderBy(asc(eventSeats.id))
+        .for('update');
+    },
+
+    /** Conditional update: only the owner's still-valid active hold becomes 'released'. */
+    async markReleased(tx: Transaction, userId: string, holdId: string): Promise<boolean> {
+      const released = await tx
+        .update(holds)
+        .set({ status: 'released' })
+        .where(
+          and(
+            eq(holds.id, holdId),
+            eq(holds.userId, userId),
+            eq(holds.status, 'active'),
+            sql`${holds.expiresAt} > now()`,
+          ),
+        )
+        .returning({ id: holds.id });
+      return released.length > 0;
+    },
+
+    /** Frees the seats still held by this hold. Returns how many. */
+    async freeSeatsOfHold(tx: Transaction, holdId: string): Promise<number> {
+      const freed = await tx
+        .update(eventSeats)
+        .set({ status: 'available', holdId: null, heldUntil: null })
+        .where(and(eq(eventSeats.holdId, holdId), eq(eventSeats.status, 'held')))
+        .returning({ id: eventSeats.id });
+      return freed.length;
+    },
+
     /** The user's open hold for an event (for the FR-8 conflict response). */
     async findOpenHoldId(userId: string, eventId: string): Promise<string | undefined> {
       const [hold] = await db.orm

@@ -36,6 +36,10 @@ afterAll(async () => {
 describe('naive check-then-act reservation (deliberately broken)', () => {
   it('lets many users "successfully" hold the same seat', async () => {
     const users = await createUsersFast(db, 20);
+    // Open all 20 connections before the race. With a cold pool, connection set-up staggers the
+    // requests and can hide the race (CI once saw only 7/20 winners), so the demonstration would
+    // depend on timing luck.
+    await Promise.all(users.map(() => db.pool.query('SELECT pg_sleep(0.05)')));
 
     const results = await Promise.all(
       users.map((u) => naiveCreateHold(db, { userId: u.userId, eventId, seatIds: [seatId] })),

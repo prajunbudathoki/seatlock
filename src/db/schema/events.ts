@@ -113,6 +113,14 @@ export const eventSeats = pgTable(
     unique('event_seats_location_unique').on(t.eventId, t.section, t.row, t.number),
     // Target of hold_seats' composite foreign key.
     unique('event_seats_id_event_id_unique').on(t.id, t.eventId),
+    // Expiry sweeper (ADR-004): find held seats whose time is up without scanning every seat.
+    index('event_seats_held_until_idx')
+      .on(t.heldUntil)
+      .where(sql`${t.status} = 'held'`),
+    // Releasing a hold: find its seats.
+    index('event_seats_hold_id_idx')
+      .on(t.holdId)
+      .where(sql`${t.holdId} IS NOT NULL`),
     // A seat can only be held by a hold for the seat's own event.
     foreignKey({
       name: 'event_seats_hold_same_event_fk',
