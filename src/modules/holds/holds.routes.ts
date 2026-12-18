@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate, requireAuth } from '../../http/middleware/authenticate.js';
 import { parseIdParam } from '../../http/params.js';
 import type { TokenService } from '../auth/tokens.js';
+import { parseIdempotencyKey, requestFingerprint, sendResult } from '../idempotency/idempotency.js';
 import { createHoldBodySchema } from './holds.schemas.js';
 import type { HoldsService } from './holds.service.js';
 
@@ -17,9 +18,17 @@ export function holdsRouter(deps: {
   router.post('/events/:id/holds', authenticate(deps.tokens), async (req, res) => {
     const { userId } = requireAuth(req);
     const eventId = parseIdParam(req.params.id, 'Event');
-    const { seatIds } = createHoldBody.parse(req.body);
-    const hold = await deps.holds.create(userId, eventId, seatIds);
-    res.status(201).location(`/v1/holds/${hold.id}`).json({ hold });
+    // Optional here (PRD §8): with it, a retried request gets the original hold back.
+    const key = parseIdempotencyKey(req.get('Idempotency-Key'), { required: false });
+    const body = createHoldBody.parse(req.body);
+    const idempotency = key
+      ? {
+          userId,
+          key,
+          fingerprint: requestFingerprint(req.method, `${req.baseUrl}${req.path}`, body),
+        }
+      : undefined;
+    sendResult(res, await deps.holds.create(userId, eventId, body.seatIds, idempotency));
   });
 
   router.delete('/holds/:id', authenticate(deps.tokens), async (req, res) => {
