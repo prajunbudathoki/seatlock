@@ -22,6 +22,7 @@ const sweeper =
         logger,
         intervalMs: config.EXPIRY_SWEEP_INTERVAL_MS,
         batchSize: config.EXPIRY_SWEEP_BATCH_SIZE,
+        idempotencyKeyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS,
       })
     : undefined;
 

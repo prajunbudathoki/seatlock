@@ -36,6 +36,13 @@
       "when": 1797474043240,
       "tag": "0004_expiry_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797592820177,
+      "tag": "0005_create_orders_and_idempotency",
+      "breakpoints": true
     }
   ]
 }

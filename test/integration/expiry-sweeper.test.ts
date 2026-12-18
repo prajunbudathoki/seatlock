@@ -183,6 +183,7 @@ describe('startExpirySweeper', () => {
       logger: silentLogger,
       intervalMs: 10,
       batchSize: 500,
+      idempotencyKeyTtlSeconds: 86_400,
     });
     try {
       await expect

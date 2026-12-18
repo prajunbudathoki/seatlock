@@ -59,6 +59,8 @@ export const holds = pgTable(
     // Target of composite foreign keys: lets the database check that seats and holds belong to
     // the same event.
     unique('holds_id_event_id_unique').on(t.id, t.eventId),
+    // Target of orders' composite foreign key: an order belongs to its hold's owner.
+    unique('holds_id_user_id_unique').on(t.id, t.userId),
   ],
 );
 

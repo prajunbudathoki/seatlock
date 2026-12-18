@@ -166,6 +166,29 @@ If the hold changed between the first read and the `UPDATE` (it expired, or chec
 
 **Migration note:** drizzle-kit emitted `0003` with a unique constraint *after* the foreign key that references it. Postgres rejected it, so the file was reordered by hand (with a comment). Always run a generated migration before committing it.
 
+### Checkout, orders, and idempotency (Phase 6, ADR-012)
+
+`POST /v1/holds/:id/checkout` (`orders.service.ts`), one transaction through `runInTransaction`:
+
+```
+SET LOCAL lock_timeout = '3s'
+idempotency: try advisory lock(user, key) → 409 in progress · stored? → replay / 422
+my hold, effectively active?                       → 404 / 409
+SELECT … FROM event_seats WHERE hold_id = $h ORDER BY id FOR UPDATE   -- seats first (ADR-011)
+locked < hold's seats?                             → 409 expired (now() is the tx START time)
+UPDATE holds SET status = 'payment_pending', expires_at = now() + window WHERE … 'active' AND expires_at > now()
+UPDATE event_seats SET held_until = (SELECT expires_at FROM holds WHERE id = $h) WHERE hold_id = $h
+INSERT orders + order_items (tier name and price copied) in one statement
+INSERT idempotency_keys (status, body, headers)
+COMMIT
+```
+
+**Idempotency** (`modules/idempotency`) wraps a unit of work, not an HTTP route, because the key record must commit with the work. Records exist only for committed successes; "in progress" is a transaction-scoped advisory lock, so a crash leaves nothing to clean up. The route computes the fingerprint (method + path + validated body, keys sorted), and `sendResult` replays stored status, body and headers with `Idempotent-Replayed: true`. Hold creation uses the same runner with an optional key.
+
+**Schema** (`0005`, hand-reordered like `0003`): `orders` with `UNIQUE(hold_id)` and composite foreign keys to `holds (id, user_id)` and `holds (id, event_id)`; `order_items` keyed by `(order_id, event_seat_id)` with a foreign key to `hold_seats (hold_id, event_seat_id)`, so an order can only contain its hold's seats; `idempotency_keys` keyed by `(user_id, key)`.
+
+**Timestamps never travel through JavaScript.** A seat's `held_until` is copied from its hold row in SQL (`heldUntilOfHold`). A JS `Date` has milliseconds, `timestamptz` microseconds: the round trip made seats expire up to 1 ms before their hold, which the `a held seat expires exactly when its hold does` invariant caught in Phase 6.
+
 ### Health check
 
 `GET /health` runs `SELECT 1`. It returns 200 when the database answers and 503 when it does not, so Docker or a load balancer stops routing traffic to an instance that cannot serve it.

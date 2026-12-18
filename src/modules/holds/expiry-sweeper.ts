@@ -47,15 +47,33 @@ const EXPIRE_ACTIVE_HOLDS = `
     FROM expired
    WHERE h.id = expired.id`;
 
+/** Idempotency records past retention (PRD §8). Same batched SKIP LOCKED shape. */
+const PURGE_OLD_IDEMPOTENCY_KEYS = `
+  WITH old AS (
+    SELECT user_id, key FROM idempotency_keys
+     WHERE created_at <= now() - make_interval(secs => $2)
+     ORDER BY created_at
+     LIMIT $1
+     FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM idempotency_keys k
+   USING old
+   WHERE k.user_id = old.user_id AND k.key = old.key`;
+
 export interface SweepResult {
   seatsFreed: number;
   holdsExpired: number;
 }
 
-async function drain(db: Database, sql: string, batchSize: number): Promise<number> {
+async function drain(
+  db: Database,
+  sql: string,
+  batchSize: number,
+  extraParams: unknown[] = [],
+): Promise<number> {
   let total = 0;
   for (;;) {
-    const { rowCount } = await db.pool.query(sql, [batchSize]);
+    const { rowCount } = await db.pool.query(sql, [batchSize, ...extraParams]);
     total += rowCount ?? 0;
     if ((rowCount ?? 0) < batchSize) return total;
   }
@@ -69,6 +87,17 @@ export async function sweepExpiredHolds(
   const seatsFreed = await drain(db, FREE_EXPIRED_SEATS, batchSize);
   const holdsExpired = await drain(db, EXPIRE_ACTIVE_HOLDS, batchSize);
   return { seatsFreed, holdsExpired };
+}
+
+/**
+ * Forgets completed Idempotency-Keys older than the retention period. Correctness does not depend
+ * on this either: a lookup already ignores records past retention (modules/idempotency).
+ */
+export async function purgeExpiredIdempotencyKeys(
+  db: Database,
+  { batchSize, ttlSeconds }: { batchSize: number; ttlSeconds: number },
+): Promise<number> {
+  return drain(db, PURGE_OLD_IDEMPOTENCY_KEYS, batchSize, [ttlSeconds]);
 }
 
 export interface ExpirySweeper {
@@ -86,8 +115,9 @@ export function startExpirySweeper(deps: {
   logger: Logger;
   intervalMs: number;
   batchSize: number;
+  idempotencyKeyTtlSeconds: number;
 }): ExpirySweeper {
-  const { db, logger, intervalMs, batchSize } = deps;
+  const { db, logger, intervalMs, batchSize, idempotencyKeyTtlSeconds } = deps;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> | undefined;
@@ -95,8 +125,12 @@ export function startExpirySweeper(deps: {
   const run = async () => {
     try {
       const result = await sweepExpiredHolds(db, { batchSize });
-      if (result.seatsFreed > 0 || result.holdsExpired > 0) {
-        logger.info(result, 'expiry sweep');
+      const keysPurged = await purgeExpiredIdempotencyKeys(db, {
+        batchSize,
+        ttlSeconds: idempotencyKeyTtlSeconds,
+      });
+      if (result.seatsFreed > 0 || result.holdsExpired > 0 || keysPurged > 0) {
+        logger.info({ ...result, keysPurged }, 'expiry sweep');
       }
     } catch (err) {
       logger.error({ err }, 'expiry sweep failed');

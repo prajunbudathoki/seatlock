@@ -61,9 +61,19 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Batching long-running maintenance | 🟡 | `sweepExpiredHolds` | Many short transactions instead of one long one: short lock times, bounded work per statement. |
 | Idempotent DELETE | 🟡 | `DELETE /v1/holds/:id` | Releasing twice, or releasing an expired hold, is 204: the client's goal ("not holding this") is met. A state where release would be wrong (`payment_pending`) is 409, not 204. |
 | Background jobs inside the app process | 🟡 | `startExpirySweeper`, `server.ts` | `setTimeout` chain, not `setInterval` (no overlap); `unref`; log, don't crash; shutdown waits for the run. Started in `server.ts` so tests never get a hidden timer. |
+| Idempotency keys stored with the work | 🟡 | `modules/idempotency`, ADR-012 | Record and work commit together, so a crash leaves nothing half-done and no stuck "in progress" row. Only successes are stored. |
+| Advisory locks (`pg_try_advisory_xact_lock`) | 🟡 | `claimKey` | A lock on an idea (user+key), not a row. `try_` answers at once; `xact` releases at commit, after the row is visible. |
+| Defense in depth, measured | 🟢 | ADR-012 mutation table | Each layer removed alone: still one order (but wrong retry answers, or caught by the constraint). Both removed: 20/20 orders. Know what each layer is FOR. |
+| Lock, then verify you still have everything | 🟢 | `orders.service.ts` checkout | `now()` is the transaction START time. After a lock wait the world may have moved on; count what you locked. Reproduced deterministically by pausing a transaction with a row lock. |
+| Time precision across boundaries | 🟢 | `heldUntilOfHold` | JS `Date` = ms, `timestamptz` = µs. A round trip through JS made seats expire up to 1 ms early. Keep timestamps inside SQL. Found by writing an invariant, not by a test of the feature. |
+| Price snapshots | 🟡 | `order_items` | Copy what the customer agreed to pay; never recompute a receipt from live data. |
+| Deterministic race reproduction | 🟢 | `checkout that STARTED before expiry` | Random timing found 0 of 40; a deliberate pause found it every time. Use random races to explore, deterministic ones to pin a bug. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 6 walkthrough: Ann sends the same checkout twice, 1 ms apart. Narrate both transactions through `claimKey`: which one gets the advisory lock, what the other sees, and what Ann's retry a second later gets. Then: why is it safe that the lock is released at COMMIT?
+- Phase 6: why does removing the hold guard still give one order? What exactly happens to the second transaction, statement by statement, until the unique violation?
 
 - Phase 5 walkthrough: a seat's hold has just expired. A customer is claiming it while the sweeper's batch reaches the same row. Narrate both orders (customer first, sweeper first) and explain why the seat never ends up `available` under a live hold. Hint: what does Postgres do with the sweeper's `WHERE` after the row lock is released?
 - Phase 5: why did removing only `SKIP LOCKED` still give 0 deadlocks? What would the sweeper do to customer latency in that version?
@@ -76,6 +86,8 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-18: Phase 6 checkout and idempotency.** Orders with price snapshots, idempotency keys in the same transaction, three-layer protection measured by mutation. Found two real bugs: microseconds lost through JS `Date` (since Phase 4), and a 500 when checkout waited across its hold's expiry.
 
 - **2026-12-17: Phase 5 expiry.** Release with seats-first lock order; batched `SKIP LOCKED` sweeper; proved correctness with the sweeper off and deadlock-freedom with it flat out; mutation tests showed which guard does what (ADR-011).
 
