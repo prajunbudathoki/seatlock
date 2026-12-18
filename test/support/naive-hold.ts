@@ -59,9 +59,11 @@ export async function naiveCreateHold(
       [holdId, seatIds, eventId],
     );
     await client.query(
-      `UPDATE event_seats SET status = 'held', hold_id = $1, held_until = $2
-        WHERE event_id = $3 AND id = ANY($4::uuid[])`,
-      [holdId, hold.rows[0]?.expires_at, eventId, seatIds],
+      // held_until copied in SQL (as the real code does): this demo shows ONE bug, check-then-act.
+      `UPDATE event_seats SET status = 'held', hold_id = $1,
+              held_until = (SELECT expires_at FROM holds WHERE id = $1)
+        WHERE event_id = $2 AND id = ANY($3::uuid[])`,
+      [holdId, eventId, seatIds],
     );
 
     await client.query('COMMIT');
