@@ -13,6 +13,9 @@ import { createHoldsRepository } from '../modules/holds/holds.repository.js';
 import { holdsRouter } from '../modules/holds/holds.routes.js';
 import { createHoldsService } from '../modules/holds/holds.service.js';
 import { healthRouter } from '../modules/health/health.routes.js';
+import { createOrdersRepository } from '../modules/orders/orders.repository.js';
+import { ordersRouter } from '../modules/orders/orders.routes.js';
+import { createOrdersService } from '../modules/orders/orders.service.js';
 import { createUsersRepository } from '../modules/users/users.repository.js';
 import { createVenuesRepository } from '../modules/venues/venues.repository.js';
 import { venuesRouter } from '../modules/venues/venues.routes.js';
@@ -27,6 +30,8 @@ export type AppConfig = Pick<
   | 'JWT_AUDIENCE'
   | 'HOLD_TTL_SECONDS'
   | 'MAX_SEATS_PER_HOLD'
+  | 'PAYMENT_WINDOW_SECONDS'
+  | 'IDEMPOTENCY_KEY_TTL_SECONDS'
 >;
 
 export interface AppDependencies {
@@ -53,10 +58,12 @@ export function createApp({
   const auth = createAuthService({ users, tokens });
   const venues = createVenuesRepository(db);
   const events = createEventsService({ events: createEventsRepository(db), venues });
-  const holds = createHoldsService({
+  const holdsRepository = createHoldsRepository(db);
+  const holds = createHoldsService({ db, holds: holdsRepository, claimSeats, config, logger });
+  const orders = createOrdersService({
     db,
-    holds: createHoldsRepository(db),
-    claimSeats,
+    holds: holdsRepository,
+    orders: createOrdersRepository(db),
     config,
     logger,
   });
@@ -76,6 +83,7 @@ export function createApp({
   v1.use(venuesRouter({ tokens, venues }));
   v1.use(eventsRouter({ tokens, events }));
   v1.use(holdsRouter({ tokens, holds, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD }));
+  v1.use(ordersRouter({ tokens, orders }));
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.

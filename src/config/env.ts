@@ -24,6 +24,10 @@ const envSchema = z.object({
   /** Business limits (ADR-006). Configuration, so tests and operators can change them. */
   HOLD_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(600),
   MAX_SEATS_PER_HOLD: z.coerce.number().int().min(1).max(50).default(8),
+  /** After checkout, the hold and its seats are extended by this much (ADR-005, PRD §9: 15 min). */
+  PAYMENT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(7200).default(900),
+  /** How long a completed Idempotency-Key is remembered (PRD §8: 24 h). */
+  IDEMPOTENCY_KEY_TTL_SECONDS: z.coerce.number().int().min(60).default(86_400),
 
   /** Expiry sweeper (ADR-004, ADR-011). 0 disables it: correctness never depends on it. */
   EXPIRY_SWEEP_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
