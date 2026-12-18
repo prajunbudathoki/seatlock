@@ -9,6 +9,9 @@ export type Transaction = Parameters<
   Parameters<NodePgDatabase<typeof schema>['transaction']>[0]
 >[0];
 
+/** Something that can run queries: the pool-backed ORM, or an open transaction. */
+export type Executor = Transaction | NodePgDatabase<typeof schema>;
+
 export interface Database {
   /** Raw connection pool: used for health checks and shutdown. */
   pool: pg.Pool;

@@ -34,6 +34,41 @@ const CHECKS: { invariant: string; sql: string }[] = [
        WHERE s.status = 'held' AND s.held_until > now()
          AND h.status NOT IN ('active', 'payment_pending')`,
   },
+  {
+    // A held seat and its hold must expire at the same instant. Otherwise there is a window in
+    // which the hold is still valid but its seat already reads as available (or the reverse).
+    // Caught a real bug: the expiry went through a JS Date (milliseconds) on its way from the hold
+    // to the seats and lost Postgres's microseconds.
+    invariant: 'a held seat expires exactly when its hold does',
+    sql: `
+      SELECT s.id AS seat_id, s.held_until, h.id AS hold_id, h.expires_at
+        FROM event_seats s
+        JOIN holds h ON h.id = s.hold_id
+       WHERE s.status = 'held' AND s.held_until IS DISTINCT FROM h.expires_at`,
+  },
+  {
+    // An order awaiting payment is backed by a hold awaiting payment, and the reverse (FR-13).
+    invariant: 'pending_payment orders and payment_pending holds come in pairs',
+    sql: `
+      SELECT o.id AS order_id, o.status AS order_status, h.id AS hold_id, h.status AS hold_status
+        FROM holds h
+        FULL JOIN orders o ON o.hold_id = h.id
+       WHERE (o.status = 'pending_payment' AND h.status IS DISTINCT FROM 'payment_pending')
+          OR (h.status = 'payment_pending' AND o.id IS NULL)`,
+  },
+  {
+    // An order contains exactly its hold's seats, and its total is the sum of its items.
+    invariant: "an order has exactly its hold's seats and the right total",
+    sql: `
+      SELECT o.id AS order_id, o.total_cents,
+             (SELECT coalesce(sum(i.price_cents), 0) FROM order_items i WHERE i.order_id = o.id) AS items_total,
+             (SELECT count(*) FROM order_items i WHERE i.order_id = o.id) AS items,
+             (SELECT count(*) FROM hold_seats hs WHERE hs.hold_id = o.hold_id) AS hold_seats
+        FROM orders o
+       WHERE o.total_cents <> (SELECT coalesce(sum(i.price_cents), 0) FROM order_items i WHERE i.order_id = o.id)
+          OR (SELECT count(*) FROM order_items i WHERE i.order_id = o.id)
+             <> (SELECT count(*) FROM hold_seats hs WHERE hs.hold_id = o.hold_id)`,
+  },
 ];
 
 export async function findInvariantViolations(db: Database): Promise<InvariantViolation[]> {
