@@ -145,7 +145,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - FR-9: Users can view and release their own holds. Release is idempotent: releasing a hold that is already released or expired returns success. A `payment_pending` hold cannot be released (409); its outcome belongs to the payment (ADR-005).
 - FR-10: Two concurrent holds can never both succeed on the same seat (ADR-002, verified in ADR-010).
 - FR-10a: A hold request that waits more than 3 s for seat locks fails with `503` and `Retry-After: 1` rather than hanging.
-- FR-10b: The `Idempotency-Key` on hold creation (§8) is implemented with the idempotency layer in Phase 6. Until then, a retried hold request gets `409 active-hold-exists` with the existing `holdId` (FR-8), so the client can recover.
+- FR-10b: Hold creation accepts an optional `Idempotency-Key` (§8): a retried request gets the original hold back. Without a key, a retry gets `409 active-hold-exists` with the existing `holdId` (FR-8), so the client can still recover.
 
 ### 6.3 Expiry
 
@@ -154,7 +154,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 
 ### 6.4 Checkout
 
-- FR-13: Checkout converts an `active`, unexpired hold owned by the caller into an order with price snapshots, moves the hold to `payment_pending`, and starts a payment.
+- FR-13: Checkout converts an `active`, unexpired hold owned by the caller into an order with price snapshots, moves the hold to `payment_pending`, and starts a payment (the payment part arrives in Phase 7). A hold can become at most one order: a second checkout of the same hold gets `409 hold-already-checked-out` with the existing `orderId` (ADR-012).
 - FR-14: Checkout requires an `Idempotency-Key` (§8).
 - FR-15: Orders and payments are only readable by their owner (and admins).
 
@@ -210,11 +210,12 @@ Applies to `POST /v1/holds/:id/checkout` and `POST /v1/events/:id/holds`.
 | Key | `Idempotency-Key` header, a client-generated UUID. Required on checkout. |
 | Scope | Unique per **(user, key)**. |
 | Fingerprint | Hash of method + path + body. |
-| First request | Record the key as `in_progress`, process the request, store the status code and response body, then mark it `completed`. |
+| First request | Take the key (a transaction-scoped lock), process the request, and store the status code and response body **in the same transaction** as the work (ADR-012). |
 | Repeat, same fingerprint, completed | Return the **stored** response. Do not re-execute. |
 | Repeat while still `in_progress` | `409 Conflict`. The client should retry later. |
 | Same key, different fingerprint | `422 Unprocessable Content`. |
 | Retention | 24 hours. |
+| Which responses are stored | **Successes only.** A rejected request (4xx, 503) changed nothing and is not stored, so a retry runs again. Storing a 503 would make the retry fail forever. |
 
 ## 9. Business rules and defaults
 

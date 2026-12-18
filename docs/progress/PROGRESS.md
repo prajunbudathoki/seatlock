@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
-**Current phase: Phase 5 (Expiry). Implemented on `feat/expiry`, awaiting PR and CI.** Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 6 (Checkout and idempotency). Implemented on `feat/checkout`, awaiting PR and CI.** Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -13,8 +13,8 @@ Last updated: 2026-12-17
 | 2. Auth | Users, roles, JWT, ownership checks | ✅ Done |
 | 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done |
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
-| 5. Expiry | Read-time validity, release, cleanup job | 🔄 In review |
-| 6. Checkout | Idempotency, orders | ⬜ |
+| 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
+| 6. Checkout | Idempotency, orders | 🔄 In review |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ⬜ |
 | 8. Observability and load | Metrics, k6, performance report | ⬜ |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
@@ -66,17 +66,22 @@ Last updated: 2026-12-17
 - [x] *Moved to Phase 5:* the test with the cleanup job running concurrently. Done there (`expiry-concurrency.test.ts`).
 - **Exit:** ✅ 50-user race, exactly 1 winner, **100 consecutive runs** (both strategies). ✅ No 500s, no partial holds, 0 deadlocks (counted via `pg_stat_database`). ✅ Invariants hold after every run. **Mutation-tested:** without `FOR UPDATE`, 22/50 won; conditional update without its availability check, 50/50 won; locking in request order caused 91 deadlocks (hidden by retries, 500s without them). 122/122 tests passing locally. ✅ CI green on PR #4 and `master` (122/122, race tests included). On CI the naive demo showed 7/20 winners (versus 20/20 locally): less overlap on CI hardware, still a clear double booking.
 
-### Phase 5: Expiry 🔄
+### Phase 5: Expiry ✅
 - [x] `0004_expiry_indexes`: partial indexes for the sweeper's scans and for "seats of hold X"
 - [x] `DELETE /v1/holds/:id` (FR-9): seats-first lock order, idempotent (204 for released or expired), 409 for `payment_pending`, 404 for others' holds. `GET /v1/holds/:id` unchanged.
 - [x] Expiry sweeper (`expiry-sweeper.ts`): batched `ORDER BY id … FOR UPDATE SKIP LOCKED` statements, seats then holds; never changes a `payment_pending` hold's status; non-overlapping schedule; errors logged; graceful shutdown waits for it; `EXPIRY_SWEEP_INTERVAL_MS=0` disables it
 - [x] ADR-011 (lock order across transactions; the sweeper), refining ADR-004
 - [x] Naive demo stabilised: pool warmed before the race (CI had shown 7/20 with a cold pool)
-- **Exit:** ✅ With no sweeper, an expired seat is held by the next customer (PRD §11 #3). ✅ Sweeper safe to run concurrently: 4 sweepers split 10 seats and 5 holds with no double count. ✅ Sweeper flat out against 50 customers on the same rows, 10 runs: no 5xx, no double booking, invariants hold, 0 deadlocks (`pg_stat_database`). ✅ Release racing 20 grabbers, 15 runs: at most one grabber wins per run, and grabbers do win (the race is real). **Mutation-tested:** sweeper without `ORDER BY` and `SKIP LOCKED` → deadlocks in 2 of 3 runs; either guard alone → 0 (ADR-011). 136/136 tests passing locally. ⬜ CI.
+- **Exit:** ✅ With no sweeper, an expired seat is held by the next customer (PRD §11 #3). ✅ Sweeper safe to run concurrently: 4 sweepers split 10 seats and 5 holds with no double count. ✅ Sweeper flat out against 50 customers on the same rows, 10 runs: no 5xx, no double booking, invariants hold, 0 deadlocks (`pg_stat_database`). ✅ Release racing 20 grabbers, 15 runs: at most one grabber wins per run, and grabbers do win (the race is real). **Mutation-tested:** sweeper without `ORDER BY` and `SKIP LOCKED` → deadlocks in 2 of 3 runs; either guard alone → 0 (ADR-011). 136/136 tests passing locally. ✅ CI green on PR #5 and `master` (136/136; on CI the sweeper race also recorded 0 deadlocks, and the warmed naive demo showed 20/20 winners).
 
-### Phase 6: Checkout and idempotency
-- [ ] Idempotency-key storage and middleware (PRD §8); orders with price snapshots; hold moves to `payment_pending` with extended expiry
-- **Exit:** duplicate and concurrent same-key requests produce one order; a different body gives 422; a key in progress gives 409.
+### Phase 6: Checkout and idempotency 🔄
+- [x] `0005_create_orders_and_idempotency` (hand-reordered: drizzle-kit again put a unique constraint after the foreign key needing it): `orders` with `UNIQUE(hold_id)` and composite FKs to the hold's user and event; `order_items` with price snapshots, FK to `hold_seats`; `idempotency_keys`
+- [x] `POST /v1/holds/:id/checkout` (FR-13/14): seats-first lock, lock-then-verify seat count, hold → `payment_pending` with a 15-min window (`PAYMENT_WINDOW_SECONDS`), seats extended in SQL, order + items in one statement
+- [x] `GET /v1/orders`, `GET /v1/orders/:id` (owner; admin for one order; 404 otherwise)
+- [x] Idempotency (PRD §8, ADR-012): `runInTransaction` stores the response in the same transaction as the work; advisory lock for "in progress" (409, no waiting); 422 on fingerprint mismatch; successes only; 24 h retention, purged by the sweeper. Required on checkout, optional on hold creation (FR-10b done)
+- [x] **Bug found and fixed (from Phase 4):** seats' `held_until` went through a JS `Date` and lost microseconds, so seats expired up to 1 ms before their hold. New invariant caught it (failed in 10 existing tests); seats now copy the expiry in SQL
+- [x] Invariants: held seat expires with its hold; pending orders and payment_pending holds pair up; order items = hold seats, total = sum
+- **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ⬜ CI.
 
 ### Phase 7: Payments
 - [ ] Simulated gateway with configurable failure modes; HMAC-signed webhooks
@@ -104,11 +109,14 @@ Last updated: 2026-12-17
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
+- Checkout creates the order but no payment yet; the response is the order in `pending_payment`. Payments, the gateway, and the "one payment" half of PRD §11 #4 are Phase 7.
+- A `pending_payment` order whose window passes stays `pending_payment` (its seats become effectively available). Nothing resolves it until Phase 7's payment outcome and reconciliation.
+- `GET /v1/orders` is capped at 100, not paginated.
+- An idempotent replay returns the response as it was, even if the order has since changed (by design, ADR-012).
 - Stored seat and hold rows can be stale for up to one sweep interval (30 s default), longer for rows the sweeper skipped because a request had them locked. Correctness never depends on them (ADR-004); direct SQL readers must use effective status.
 - The sweeper runs in every API instance. That is safe (`SKIP LOCKED`) but redundant work with many instances. Revisit with pg-boss if a job ever needs to run exactly once.
 - Hold creation locks the user's own stale hold rows before seats, the one exception to ADR-011's lock order. A same-user, same-millisecond release + create could deadlock; Postgres detects it and the transaction retries.
-- Hold creation is not idempotent yet (Phase 6). FR-8's 409 includes the existing `holdId` as a stopgap.
 - Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
-- The test suite now takes about 60 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s).
+- The test suite now takes about 85 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s; checkout races about 15 s).
 - No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

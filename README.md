@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phase 5 (expiry: release and a background sweeper) complete, pending merge. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phase 6 (checkout, orders, idempotency keys) complete, pending merge. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -61,6 +61,10 @@ npm test
 | POST | `/v1/events/:id/holds` | Bearer | Hold 1–8 seats for 10 minutes, all or nothing (409 lists unavailable seats) |
 | GET | `/v1/holds/:id` | Bearer (owner) | Your hold, with seats and total |
 | DELETE | `/v1/holds/:id` | Bearer (owner) | Release your hold; seats are free immediately. Idempotent (204); 409 once checkout has started |
+| POST | `/v1/holds/:id/checkout` | Bearer (owner), `Idempotency-Key` required | Turn your hold into an order awaiting payment; seats are kept for the payment window (15 min) |
+| GET | `/v1/orders`, `/v1/orders/:id` | Bearer (owner, or admin for one order) | Your orders, with the prices you were charged |
+
+`POST /v1/events/:id/holds` and checkout accept an `Idempotency-Key` header (a UUID). Send the same key when retrying and you get the original response back, marked `Idempotent-Replayed: true`, instead of a duplicate.
 
 ## Proof that seats are never double-booked
 
@@ -74,7 +78,8 @@ npm run bench:holds                                          # row locks vs cond
 - **The broken version first:** `test/integration/holds-naive.test.ts` shows a plain check-then-write reservation letting 20 of 20 users "win" the same seat. It does that even inside a transaction.
 - **The real version:** 50 users race for one seat, with exactly one winner, 100 runs in a row. Opposite-order multi-seat requests never deadlock and never partially succeed. An invariant checker (`npm run check:invariants`) confirms no seat is promised to two holds.
 - **Expiry does not depend on a job:** with no sweeper running, an expired seat can be held by the next customer (`expiry-sweeper.test.ts`). The sweeper only tidies stored rows. It runs flat out against 50 grabbing customers with 0 deadlocks (`expiry-concurrency.test.ts`). Removing both its `ORDER BY` and `SKIP LOCKED` brings deadlocks back.
-- Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md), [ADR-011](docs/decisions/011-lock-order-and-expiry-sweeper.md).
+- **One hold, one order:** 20 simultaneous checkouts of one hold, with the same key or with 20 different keys, create exactly one order (`checkout-concurrency.test.ts`). With the hold guard and `UNIQUE(hold_id)` removed, 20 of 20 created an order.
+- Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md), [ADR-011](docs/decisions/011-lock-order-and-expiry-sweeper.md), [ADR-012](docs/decisions/012-idempotency-and-checkout.md).
 
 ## Scripts
 
