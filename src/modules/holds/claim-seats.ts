@@ -8,8 +8,15 @@ export interface ClaimRequest {
   /** Distinct seat IDs. */
   seatIds: string[];
   holdId: string;
-  expiresAt: Date;
 }
+
+/**
+ * A seat's held_until is copied from its hold row INSIDE Postgres. Never pass it through a JS Date:
+ * Date has millisecond precision, timestamptz has microseconds, so the seat would expire up to
+ * 1 ms before its hold (caught by the 'a held seat expires exactly when its hold does' invariant).
+ */
+export const heldUntilOfHold = (holdId: string) =>
+  sql<Date>`(SELECT expires_at FROM holds WHERE id = ${holdId})`;
 
 export type ClaimOutcome =
   | { kind: 'claimed' }
@@ -38,7 +45,7 @@ export type SeatClaim = (tx: Transaction, request: ClaimRequest) => Promise<Clai
  * Why ORDER BY id: two requests for {A12, A13} and {A13, A12} lock in the same order (A12
  * first), so neither can hold one lock while waiting for the other's: no deadlock between holds.
  */
-export const claimWithRowLocks: SeatClaim = async (tx, { eventId, seatIds, holdId, expiresAt }) => {
+export const claimWithRowLocks: SeatClaim = async (tx, { eventId, seatIds, holdId }) => {
   const locked = await tx
     .select({ id: eventSeats.id, status: effectiveSeatStatus })
     .from(eventSeats)
@@ -56,7 +63,7 @@ export const claimWithRowLocks: SeatClaim = async (tx, { eventId, seatIds, holdI
 
   await tx
     .update(eventSeats)
-    .set({ status: 'held', holdId, heldUntil: expiresAt })
+    .set({ status: 'held', holdId, heldUntil: heldUntilOfHold(holdId) })
     .where(and(eq(eventSeats.eventId, eventId), inArray(eventSeats.id, seatIds)));
 
   return { kind: 'claimed' };
@@ -77,13 +84,10 @@ export const claimWithRowLocks: SeatClaim = async (tx, { eventId, seatIds, holdI
  * All-or-nothing comes from the caller: if fewer rows changed than requested, the caller throws
  * and the transaction rolls back, undoing the partial update.
  */
-export const claimWithConditionalUpdate: SeatClaim = async (
-  tx,
-  { eventId, seatIds, holdId, expiresAt },
-) => {
+export const claimWithConditionalUpdate: SeatClaim = async (tx, { eventId, seatIds, holdId }) => {
   const claimed = await tx
     .update(eventSeats)
-    .set({ status: 'held', holdId, heldUntil: expiresAt })
+    .set({ status: 'held', holdId, heldUntil: heldUntilOfHold(holdId) })
     .where(
       and(
         eq(eventSeats.eventId, eventId),

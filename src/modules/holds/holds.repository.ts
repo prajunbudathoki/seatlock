@@ -1,5 +1,6 @@
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
-import type { Database, Transaction } from '../../db/client.js';
+import type { Database, Executor, Transaction } from '../../db/client.js';
+import { heldUntilOfHold } from './claim-seats.js';
 import {
   events,
   eventSeats,
@@ -32,7 +33,7 @@ export interface HoldDetail {
  * yet: the same derived-state idea as effectiveSeatStatus. ('payment_pending' holds leave that
  * state only through the payment outcome, PRD §5.3.)
  */
-const effectiveHoldStatus = sql<HoldStatus>`(CASE
+export const effectiveHoldStatus = sql<HoldStatus>`(CASE
   WHEN ${holds.status} = 'active' AND ${holds.expiresAt} <= now() THEN 'expired'::hold_status
   ELSE ${holds.status}
 END)`;
@@ -83,8 +84,12 @@ export function createHoldsRepository(db: Database) {
     },
 
     /** The caller's hold status as the outside world should see it, or undefined if not theirs. */
-    async ownedEffectiveStatus(userId: string, holdId: string): Promise<HoldStatus | undefined> {
-      const [hold] = await db.orm
+    async ownedEffectiveStatus(
+      userId: string,
+      holdId: string,
+      exec: Executor = db.orm,
+    ): Promise<HoldStatus | undefined> {
+      const [hold] = await exec
         .select({ status: effectiveHoldStatus })
         .from(holds)
         .where(and(eq(holds.id, holdId), eq(holds.userId, userId)));
@@ -96,13 +101,14 @@ export function createHoldsRepository(db: Database) {
      * locks seats AND a hold row always takes the seats first, in id order, so it can never form
      * a cycle with hold creation (which also locks seats in id order).
      */
-    async lockSeatsOfHold(tx: Transaction, holdId: string): Promise<void> {
-      await tx
+    async lockSeatsOfHold(tx: Transaction, holdId: string): Promise<number> {
+      const locked = await tx
         .select({ id: eventSeats.id })
         .from(eventSeats)
         .where(eq(eventSeats.holdId, holdId))
         .orderBy(asc(eventSeats.id))
         .for('update');
+      return locked.length;
     },
 
     /** Conditional update: only the owner's still-valid active hold becomes 'released'. */
@@ -120,6 +126,53 @@ export function createHoldsRepository(db: Database) {
         )
         .returning({ id: holds.id });
       return released.length > 0;
+    },
+
+    /**
+     * Checkout (FR-13, ADR-005): the owner's still-valid active hold becomes 'payment_pending'
+     * with a fresh payment window. Conditional, like markReleased: it changes nothing unless the
+     * hold is still exactly what checkout requires. Returns the new expiry.
+     */
+    async markPaymentPending(
+      tx: Transaction,
+      userId: string,
+      holdId: string,
+      windowSeconds: number,
+    ): Promise<Date | undefined> {
+      const [hold] = await tx
+        .update(holds)
+        .set({
+          status: 'payment_pending',
+          expiresAt: sql`now() + make_interval(secs => ${windowSeconds})`,
+        })
+        .where(
+          and(
+            eq(holds.id, holdId),
+            eq(holds.userId, userId),
+            eq(holds.status, 'active'),
+            sql`${holds.expiresAt} > now()`,
+          ),
+        )
+        .returning({ expiresAt: holds.expiresAt });
+      return hold?.expiresAt;
+    },
+
+    /** Moves the held seats' expiry to their hold's (copied in SQL, see heldUntilOfHold). */
+    async extendSeatsOfHold(tx: Transaction, holdId: string): Promise<number> {
+      const extended = await tx
+        .update(eventSeats)
+        .set({ heldUntil: heldUntilOfHold(holdId) })
+        .where(and(eq(eventSeats.holdId, holdId), eq(eventSeats.status, 'held')))
+        .returning({ id: eventSeats.id });
+      return extended.length;
+    },
+
+    async countSeatsOfHold(tx: Transaction, holdId: string): Promise<number> {
+      const [row] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(holdSeats)
+        .where(eq(holdSeats.holdId, holdId));
+      return row?.n ?? 0;
     },
 
     /** Frees the seats still held by this hold. Returns how many. */
@@ -148,8 +201,12 @@ export function createHoldsRepository(db: Database) {
     },
 
     /** Ownership in the query (ADR-009): another user's hold is "not found". */
-    async findOwned(userId: string, holdId: string): Promise<HoldDetail | undefined> {
-      const [hold] = await db.orm
+    async findOwned(
+      userId: string,
+      holdId: string,
+      exec: Executor = db.orm,
+    ): Promise<HoldDetail | undefined> {
+      const [hold] = await exec
         .select({
           id: holds.id,
           eventId: holds.eventId,
@@ -161,7 +218,7 @@ export function createHoldsRepository(db: Database) {
         .where(and(eq(holds.id, holdId), eq(holds.userId, userId)));
       if (!hold) return undefined;
 
-      const seats = await db.orm
+      const seats = await exec
         .select({
           id: eventSeats.id,
           section: eventSeats.section,
