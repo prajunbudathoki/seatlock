@@ -16,7 +16,8 @@ An ADR records one significant decision: the problem, what we chose, what we rej
 | [010](010-seat-claim-strategy-comparison.md) | Keep row locks for claiming seats, after measuring the alternative | Accepted (confirms 002) |
 | [011](011-lock-order-and-expiry-sweeper.md) | One lock order across transactions, and a SKIP LOCKED expiry sweeper | Accepted (refines 004) |
 | [012](012-idempotency-and-checkout.md) | Idempotency keys live in the same transaction as the work; checkout has three layers | Accepted |
-| [013](013-payments-gateway-and-webhooks.md) | Payments: gateway behind an interface, outcomes by verified webhook, one place that applies them | Accepted |
+| [013](013-payments-gateway-and-webhooks.md) | Payments: gateway behind an interface, outcomes by verified webhook, one place that applies them | Accepted (completed by 014) |
+| [014](014-payment-reconciliation.md) | Payment uncertainty: timeouts become `unknown`, and a leased reconciler asks the gateway | Accepted |
 
 ## Template
 

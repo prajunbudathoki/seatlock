@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-21
 
-**Current phase: Phase 7 (Payments). PR 7a (payments and confirmation) implemented on `feat/payments`, awaiting PR and CI. PR 7b (uncertainty: timeouts, reconciliation) next.** Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 7 (Payments). PR 7a merged (PR #7, CI green). PR 7b (uncertainty: timeouts, reconciliation) built on `feat/reconciliation`, awaiting PR and CI.** Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -15,7 +15,7 @@ Last updated: 2026-12-21
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
-| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | 🔄 In progress (7a) |
+| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | 🔄 7b built, awaiting merge |
 | 8. Observability and load | Metrics, k6, performance report | ⬜ |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
@@ -84,7 +84,7 @@ Last updated: 2026-12-21
 - **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ✅ CI green on PR #6 and `master` (164/164; race outcomes on CI matched local: same-key 20 created + 380 in-progress, checkout vs release 9/11, expiry race 16/24).
 
 ### Phase 7: Payments
-**PR 7a: payments and confirmation** 🔄
+**PR 7a: payments and confirmation** ✅
 - [x] `0006_create_payments_and_bookings`: `payments` (one per order), `payment_events` (webhook dedupe), `bookings` (`UNIQUE(event_seat_id)`, must be order items)
 - [x] `PaymentGateway` interface; simulated gateway (`sim_ok`, `sim_decline`) with an outbox and an HTTP dispatcher (dev/Docker)
 - [x] Checkout takes `paymentToken`, creates the payment, submits it after commit (payment id = gateway idempotency key)
@@ -92,12 +92,17 @@ Last updated: 2026-12-21
 - [x] `applyOutcome`: FR-18 confirmation (lock, then decide), FR-19 cancel + refund, FR-20 failure, success-after-failure refund
 - [x] NFR-2 and NFR-1 invariants (money ⇒ confirmed + booked; sold ⇔ booking; refunds only on cancelled/failed; amount = total)
 - [x] ADR-013
-- **7a exit:** ✅ PRD §11 #5 (decline never confirms; seats free at once). ✅ §11 #7 (same webhook ×5 sequential and concurrent: one change). ✅ Late success honored when seats are free; refunded when not. ✅ Late success vs grabber, 20 runs ×3: exactly one owner every run, both outcomes seen. ✅ Real server: success confirmed via HTTP webhook, decline failed at once. **Mutation-tested:** no dedupe → still correct (guards), wrong reporting; no seat check → confirmed over another's valid hold, and a 500 on the next payment; no seat check + no `UNIQUE` → a seat sold twice. 181/181 tests passing locally. ⬜ CI.
+- **7a exit:** ✅ PRD §11 #5 (decline never confirms; seats free at once). ✅ §11 #7 (same webhook ×5 sequential and concurrent: one change). ✅ Late success honored when seats are free; refunded when not. ✅ Late success vs grabber, 20 runs ×3: exactly one owner every run, both outcomes seen. ✅ Real server: success confirmed via HTTP webhook, decline failed at once. **Mutation-tested:** no dedupe → still correct (guards), wrong reporting; no seat check → confirmed over another's valid hold, and a 500 on the next payment; no seat check + no `UNIQUE` → a seat sold twice. 181/181 tests passing locally. ✅ CI green on PR #7 and `master` (181/181; late payment vs grabber on CI: Ann 6 / Ben 14, one owner every run).
 
-**PR 7b: uncertainty** ⬜
-- [ ] Gateway timeouts → `unknown`; slow, lost, out-of-order webhooks; crash between commit and submission
-- [ ] Reconciliation job (FR-21) through `applyOutcome`; retrying refunds stuck in `refund_pending`
-- **Exit:** PRD §11 #6: payment-after-expiry and timeout scenarios end `confirmed`, or `cancelled` + `refunded`. Nothing stuck. No reachable state has money without a booking or a refund.
+**PR 7b: uncertainty** 🔄 (built, awaiting merge)
+- [x] `0007_payment_reconciliation_lease`: `next_reconcile_at`, `reconcile_attempts`, partial index `payments_reconcile_due_idx`
+- [x] Gateway timeouts (`GATEWAY_TIMEOUT_MS`) → `unknown`, never `failed`; `getCharge` on the gateway interface
+- [x] Simulated gateway: `sim_timeout`, `sim_timeout_decline`, `sim_no_webhook`; fault switches (`dropRequests`, `arrivalDelayMs`, `failRefunds`); call counters and `capturedPaymentIds` for a ledger check
+- [x] Reconciler (FR-21): leased claim with `SKIP LOCKED` and exponential backoff; resubmit with the same key while the window is open, fail once it has closed; refunds retried; anomalies logged; everything through `applyOutcome`
+- [x] `startPeriodic` (`src/lib/periodic.ts`) shared by the sweeper, the dispatcher and the reconciler; graceful shutdown waits for all of them
+- [x] ADR-014
+- **Exit:** ✅ PRD §11 #6: timeout, lost webhook, crash after commit, outage during checkout, outage during reconciliation, and failed refund scenarios all end `confirmed`, `failed`, or `cancelled` + `refunded`. ✅ 20-buyer mixed scenario (dropped/duplicated/shuffled webhooks, expiries, grabbers): 0 unresolved, no `pending_payment` orders, gateway captures = our succeeded payments, invariants hold. ✅ Reconciler vs webhook, 10 runs: confirmed once each. ✅ Two reconcilers at once: no duplicated work (10 `getCharge` calls for 10 payments). ✅ Real server: a `sim_no_webhook` order was confirmed by the reconciler alone. **Mutation-tested:** a timeout recorded as `failed` → 9/16 tests fail, and with a lost webhook the gateway kept money for a failed order with nothing left to notice; resubmit with a new key → double charge; no lease → 19 `getCharge` calls instead of 10, final state still correct. 197/197 tests passing locally.
+- **Phase 7 exit:** pending CI on PR 7b.
 
 ### Phase 8: Observability and load
 - [ ] Metrics endpoint plus a dashboard; k6 ticket-drop scenario
@@ -115,14 +120,15 @@ Last updated: 2026-12-21
 - Performance targets in the PRD are provisional and unmeasured.
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
-- Test files run sequentially (shared database). Fine at this size. The suite now takes about 19 s, mostly argon2 hashing in auth tests.
+- Test files run sequentially (shared database). The full suite takes about 2 minutes locally (127 s for 197 tests). The reconciliation file accounts for about 15 s of that; the rest has not been profiled. Look at it before it slows CI further.
 - No admin creation path yet (by design, until Phase 9).
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
-- Until PR 7b: a payment left `initiated` (crash after commit, lost webhook) or `refund_pending` (refund call failed) is not resolved automatically.
-- The simulated gateway keeps charges in memory: a restart forgets them.
-- Gateway calls have no timeout yet (the simulation answers instantly). PR 7b adds one, leading to `unknown`.
+- The simulated gateway keeps charges in memory: a restart forgets them, and the reconciler then resubmits old payments (window open) or fails them (window closed).
+- A payment the gateway keeps reporting `pending` is retried hourly forever; nothing alerts on a high `reconcile_attempts` yet (Phase 8).
+- Reconciliation anomalies (e.g. a refund pending with no charge) are only logged at error level; there is no admin view for them.
+- The reconciler runs in every API instance. Leases keep instances from repeating each other's work, but each instance still polls.
 - `GET /v1/orders` is capped at 100, not paginated.
 - An idempotent replay returns the response as it was, even if the order has since changed (by design, ADR-012).
 - Stored seat and hold rows can be stale for up to one sweep interval (30 s default), longer for rows the sweeper skipped because a request had them locked. Correctness never depends on them (ADR-004); direct SQL readers must use effective status.

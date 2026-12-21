@@ -28,7 +28,19 @@ export interface LockedSeat {
   effectivelyAvailable: boolean;
 }
 
-export function createPaymentsRepository(db: Database) {
+/** A payment reconciliation has claimed (leased) and must resolve. */
+export interface DuePayment {
+  id: string;
+  status: 'initiated' | 'unknown' | 'refund_pending';
+  attempts: number;
+  /** Whether the hold's payment window is still open (a fresh charge may still be started). */
+  windowOpen: boolean;
+}
+
+export function createPaymentsRepository(
+  db: Database,
+  config: { reconcileAfterSeconds: number; maxBackoffSeconds: number },
+) {
   return {
     async insert(
       tx: Transaction,
@@ -40,7 +52,13 @@ export function createPaymentsRepository(db: Database) {
     ): Promise<string> {
       const [payment] = await tx
         .insert(payments)
-        .values({ orderId, amountCents, paymentToken })
+        .values({
+          orderId,
+          amountCents,
+          paymentToken,
+          // The normal path (direct answer, webhook) gets the first chance (ADR-014).
+          nextReconcileAt: sql`now() + make_interval(secs => ${config.reconcileAfterSeconds})`,
+        })
         .returning({ id: payments.id });
       if (!payment) throw new Error('INSERT ... RETURNING returned no row');
       return payment.id;
@@ -148,7 +166,7 @@ export function createPaymentsRepository(db: Database) {
     },
 
     async transitionPayment(
-      tx: Transaction,
+      tx: Executor,
       paymentId: string,
       from: PaymentStatus[],
       to: PaymentStatus,
@@ -160,6 +178,45 @@ export function createPaymentsRepository(db: Database) {
         .where(and(eq(payments.id, paymentId), inArray(payments.status, from)))
         .returning({ id: payments.id });
       return changed.length > 0;
+    },
+
+    /**
+     * Leases a batch of unresolved payments that are due (ADR-014). A row lock cannot be held
+     * across a call to the gateway (ADR-005), so instead of keeping the lock we move each
+     * payment's next_reconcile_at forward, with exponential backoff, and commit. Other instances
+     * then skip these payments until the lease runs out; SKIP LOCKED keeps two concurrent claims
+     * from waiting on each other or taking the same rows.
+     */
+    async claimDue(batchSize: number): Promise<DuePayment[]> {
+      const { rows } = await db.orm.execute<{
+        id: string;
+        status: DuePayment['status'];
+        attempts: number;
+        window_open: boolean | null;
+      }>(sql`
+        WITH due AS (
+          SELECT id FROM payments
+           WHERE status IN ('initiated', 'unknown', 'refund_pending') AND next_reconcile_at <= now()
+           ORDER BY next_reconcile_at
+           LIMIT ${batchSize}
+           FOR UPDATE SKIP LOCKED
+        )
+        UPDATE payments p
+           SET reconcile_attempts = p.reconcile_attempts + 1,
+               next_reconcile_at = now() + make_interval(secs => least(
+                 ${config.maxBackoffSeconds}::float8,
+                 ${config.reconcileAfterSeconds}::float8 * power(2, p.reconcile_attempts)))
+          FROM due
+         WHERE p.id = due.id
+        RETURNING p.id, p.status, p.reconcile_attempts AS attempts,
+                  (SELECT h.expires_at > now() FROM orders o JOIN holds h ON h.id = o.hold_id
+                    WHERE o.id = p.order_id) AS window_open`);
+      return rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        attempts: r.attempts,
+        windowOpen: r.window_open ?? false,
+      }));
     },
 
     /** Records the gateway's charge id the first time we learn it. */

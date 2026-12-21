@@ -30,3 +30,4 @@ Expired holds must release their seats. If release depended on a job running on 
 ## Revisit when
 
 - We add a job that is not idempotent, or must retry, or must run exactly once (then adopt pg-boss).
+  - *Note (ADR-014): payment reconciliation does retry, which this trigger names. But it is idempotent end to end, so the retry schedule is a single lease column (`next_reconcile_at`), and we judged pg-boss still unnecessary. See ADR-014, Alternatives.*

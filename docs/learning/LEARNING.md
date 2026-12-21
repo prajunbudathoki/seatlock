@@ -20,7 +20,7 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Clock skew and the database clock | 🟡 | ADR-003 | `now()` is the transaction start time. |
 | Re-validating under lock at confirmation time | 🟢 | ADR-005, FR-18 | Proposed independently in the design review. |
 | Compensating actions (refunds) | 🟡 | ADR-005, FR-19 | Gap found in review: "don't confirm" is not enough once money is taken. |
-| Unknown outcomes and reconciliation | 🟡 | ADR-005, FR-21 | A timeout is not a failure. |
+| Unknown outcomes and reconciliation | 🟢 | ADR-014, `submit`, `reconcileOne` | A timeout is not a failure. Mutation: recording it as `failed` failed 9/16 tests, and with the webhook also lost, the gateway kept money for a failed order and nothing was left to notice. |
 | Idempotency keys | 🟡 | PRD §8 | Phase 6. |
 | Webhook idempotency | 🟡 | FR-17 | Phase 7. |
 | State machines | 🟡 | PRD §5 | |
@@ -75,9 +75,19 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | One state machine, many reporters | 🟡 | `applyOutcome` | Webhook, direct answer, reconciliation: all go through one guarded function, so order and repetition don't matter. |
 | Compensating actions in practice | 🟡 | FR-19 path | Can't un-take money inside our transaction: decide (cancel) in the transaction, refund after commit, confirm the refund by webhook. |
 | Backstops reveal their cost | 🟢 | `UNIQUE(event_seat_id)` mutation | Without the seat check, the constraint still prevented a double sale, but as a 500 with money stranded. A backstop is a last line, not the design. |
+| Leases for work that spans an external call | 🟢 | `claimDue`, `next_reconcile_at` | `SKIP LOCKED` only protects for one statement; the lease (a future timestamp, committed before the call) protects for the whole gateway call, with no lock held. A crashed worker's lease just runs out. Mutation: without it, 19 gateway calls instead of 10, still correct: a lease is efficiency when everything else is idempotent. |
+| Exponential backoff in SQL | 🟡 | `claimDue` | `least(max, base * 2^attempts)` computed in the claim itself, so the schedule lives in the row. No separate retry queue to disagree with it. |
+| "Not found" needs a deadline | 🟡 | `reconcileOne` | Gateway has no charge: resubmit (same key) while the hold window is open; fail only after it closes. Even then a late arrival is caught, since success after failure is refunded. |
+| Never give up automatically | 🟡 | ADR-014 §5 | An attempt limit that marks `failed` is the M1 bug again, just later. Escalate to a human (monitoring) instead. |
+| Ledger check across systems | 🟢 | `ledgerCheck` in `reconciliation.test.ts` | Compare what the gateway kept with what we think succeeded, one entry per charge. It caught M2 (a new key on resubmit = a double charge), which our own invariants could not see. |
+| Fault injection in a fake dependency | 🟡 | `SimulatedGateway` switches | `dropRequests`, `arrivalDelayMs`, `failRefunds`, and call counters make outages, slow answers and late arrivals reproducible in tests. The fake is only useful if it can fail the way the real thing does. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 7b walkthrough: Ann's `createCharge` times out, but the gateway did charge her, and the webhook is lost. Narrate what each part of the system believes over the next few minutes (`submit`, the lease, `claimDue`, `getCharge`, `applyOutcome`), and what Ann sees at each step. Then do the same with M1 applied, and point to the exact moment the money is stranded.
+- Phase 7b: two reconcilers start at the same instant. Why does each get different payments, and why would they still end up correct if the lease were removed? What does the lease buy, then?
+- Phase 7b: why is it safe to fail a payment the gateway has never heard of *only* once the hold window has closed? What could go wrong if we failed it while the window was still open?
 
 - Phase 7a walkthrough: Ann's hold expired; her success webhook and Ben's hold request arrive together. Narrate both orders (who locks the seat first) through `lockSeatsOfOrder` and `claimWithRowLocks`, and say what each customer ends up with, including Ann's money.
 - Phase 7a: why must the webhook route be mounted before `express.json()`? What exactly would break, and would tests notice?
@@ -96,6 +106,8 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-21: Phase 7b uncertainty.** Timeouts become `unknown`; a leased reconciler (`next_reconcile_at`, `SKIP LOCKED`, exponential backoff) asks the gateway and applies the answer through `applyOutcome`. A ledger check compares the gateway's charges with ours. Mutations: a timeout recorded as `failed` stranded money; a new key on resubmit charged twice; no lease only wasted calls.
 
 - **2026-12-21: Phase 7a payments.** Gateway behind an interface, payments submitted after commit with an idempotency key, HMAC webhooks with in-transaction dedupe, FR-18/19/20 through one guarded `applyOutcome`. Mutations showed dedupe vs guards vs the booking constraint each catch something different; removing two of them sold a seat twice.
 

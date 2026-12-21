@@ -20,6 +20,7 @@ src/
   server.ts              Process entry: config → logger → db → app → listen; graceful shutdown
   config/env.ts          Environment variables, validated with Zod at startup
   lib/logger.ts          pino logger (JSON in production, pretty in development)
+  lib/periodic.ts        startPeriodic: one loop for every background job (no overlap, errors logged, stop() waits)
   db/
     client.ts            pg connection pool + Drizzle instance; Transaction type
     errors.ts            Recognise Postgres errors (unique 23505, deadlock 40P01, serialization 40001, lock timeout 55P03)
@@ -206,7 +207,23 @@ POST /v1/webhooks/payments (raw body, HMAC, ±5 min) → applyOutcome(outcome, e
 
 Lock order everywhere: seats → hold → order → payment (ADR-011). Backstops: `bookings UNIQUE(event_seat_id)`, `payments UNIQUE(order_id)`, bookings must be order items.
 
-**Simulated gateway** (`simulated-gateway.ts`): `PaymentGateway` implementation, behaviour by token (`sim_ok`, `sim_decline`). In `server.ts` a dispatcher delivers its outbox over real HTTP, signed, to this process; tests drain the outbox themselves. `createAppWithServices` exposes `payments.drain()` so shutdown and tests can wait for background submissions.
+### Payment uncertainty and reconciliation (Phase 7b, ADR-014)
+
+```
+createCharge, no answer in GATEWAY_TIMEOUT_MS   → initiated → unknown   (never failed: money may have moved)
+reconciler, every RECONCILE_INTERVAL_MS:
+  claim tx: due payments (initiated | unknown | refund_pending, next_reconcile_at <= now())
+            FOR UPDATE SKIP LOCKED → attempts + 1, next_reconcile_at = now() + backoff   COMMIT
+  per payment, no tx, no locks: gateway.getCharge(payment.id) → applyOutcome / resubmit / refund again
+```
+
+- The **lease** (`next_reconcile_at`) is what stops two reconcilers working on the same payment. It is committed before the gateway call, so no lock is held across the network. Backoff runs from `RECONCILE_AFTER_SECONDS` and doubles up to `RECONCILE_MAX_BACKOFF_SECONDS`. A new payment is not due until `RECONCILE_AFTER_SECONDS` have passed, which gives the webhook a chance first. The partial index `payments_reconcile_due_idx` covers the claim.
+- **Not found at the gateway:** while the hold window is open, resubmit (same idempotency key, so never a second charge); once it has closed, fail. `refund_pending` asks for the refund again with the same key. Contradictions (refunded without being asked, refund pending with no charge) are logged as anomalies and left alone.
+- Everything goes through `applyOutcome`, so a reconciler racing a webhook is just two reporters of the same outcome.
+
+**Background jobs** all run on `startPeriodic` (`src/lib/periodic.ts`): the expiry sweeper, the webhook dispatcher and the reconciler. Each run is scheduled after the previous one ends, so there is no overlap within one process, and shutdown waits for a run in progress.
+
+**Simulated gateway** (`simulated-gateway.ts`): `PaymentGateway` implementation, behaviour by token (`sim_ok`, `sim_decline`, `sim_timeout`, `sim_timeout_decline`, `sim_no_webhook`). It is idempotent by key, answers `getCharge`, and has test switches for faults (`dropRequests`, `arrivalDelayMs`, `failRefunds`) and counters (`calls`, `capturedPaymentIds`). In `server.ts` a dispatcher delivers its outbox over real HTTP, signed, to this process; tests drain the outbox themselves. `createAppWithServices` exposes `payments.drain()` so shutdown and tests can wait for background submissions.
 
 ### Health check
 
@@ -214,7 +231,7 @@ Lock order everywhere: seats → hold → order → payment (ADR-011). Backstops
 
 ### Graceful shutdown
 
-On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, wait for a sweep in progress, close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
+On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, wait for background work in progress (payment submissions, a sweep, a dispatcher or reconciler run), close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
 
 ## Testing strategy
 

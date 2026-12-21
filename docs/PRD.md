@@ -122,7 +122,8 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
     └──▶ unknown ──reconciliation──▶ succeeded | failed
 ```
 
-- `unknown`: the gateway timed out or never answered. **Never assume** `failed`, because the customer may have been charged.
+- `unknown`: the gateway timed out or never answered. **Never assume** `failed`, because the customer may have been charged. Only the gateway's answer moves it on: a webhook, or reconciliation asking the gateway. If the gateway has no charge at all, the payment is resubmitted with the same idempotency key while the hold window is open, and failed once it has closed (ADR-014).
+- `refund_pending`: a refund was requested. Reconciliation asks again (same key) until the gateway reports it refunded.
 
 ## 6. Functional requirements
 
@@ -165,7 +166,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - FR-18: **Confirmation rule.** When a payment succeeds, in one transaction, lock the order's seats in ID order. Confirm only if **every** seat is either still held by this hold (`hold_id` matches) **or** effectively available. Then mark the seats `sold`, the hold `converted`, the order `confirmed`, and create bookings.
 - FR-19: If the confirmation rule fails, the order becomes `cancelled`, the payment goes to `refund_pending`, and a (simulated) refund is issued.
 - FR-20: If a payment fails, the order becomes `failed`, the hold becomes `released`, and its seats are available immediately.
-- FR-21: A reconciliation job queries the gateway for payments stuck in `initiated` or `unknown` and applies FR-18 to FR-20.
+- FR-21: A reconciliation job queries the gateway for payments stuck in `initiated`, `unknown` or `refund_pending` and applies FR-18 to FR-20 through the same state machine. A gateway call that does not answer within `GATEWAY_TIMEOUT_MS` makes a payment `unknown`, never `failed`. Each payment is leased with exponential backoff, so reconcilers in several processes do not repeat each other's work. The job never fails a payment just because it has retried many times (ADR-014).
 
 ### 6.6 Accounts
 
@@ -267,7 +268,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 | 3 | Expired holds release their seats | A test with the cleanup job **disabled** shows an expired seat can be held again. |
 | 4 | Repeated checkouts create one order and one payment | Duplicate and concurrent same-key requests produce one order. Different-body reuse gives 422. |
 | 5 | Failed payments never confirm bookings | Gateway failure mode tests. |
-| 6 | Late or unknown payments end consistently | Payment-after-expiry and timeout tests end in `confirmed`, or in `cancelled` + `refunded`. Nothing is stuck. |
+| 6 | Late or unknown payments end consistently | Payment-after-expiry and timeout tests end in `confirmed`, or in `cancelled` + `refunded`. Nothing is stuck. Proven in `reconciliation.test.ts`: timeouts, lost webhooks, crashes after commit, outages, and failed refunds all settle. A 20-buyer mixed scenario ends with 0 unresolved payments, and the gateway's captured charges equal our `succeeded` payments (no money kept without a booking or a refund, NFR-2). |
 | 7 | Duplicate webhooks are harmless | The same webhook delivered 5 times gives one state change. |
 | 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. |
 | 9 | Reproducible environment | `docker compose up` from a fresh clone. CI runs the full suite on every push. |

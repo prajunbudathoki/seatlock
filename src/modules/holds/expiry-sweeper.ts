@@ -1,5 +1,6 @@
 import type { Database } from '../../db/client.js';
 import type { Logger } from '../../lib/logger.js';
+import { startPeriodic, type PeriodicTask } from '../../lib/periodic.js';
 
 /**
  * Expiry housekeeping (ADR-004, ADR-011). Correctness never depends on this: an expired hold
@@ -100,15 +101,11 @@ export async function purgeExpiredIdempotencyKeys(
   return drain(db, PURGE_OLD_IDEMPOTENCY_KEYS, batchSize, [ttlSeconds]);
 }
 
-export interface ExpirySweeper {
-  /** Stops scheduling and waits for a sweep in progress to finish (for graceful shutdown). */
-  stop(): Promise<void>;
-}
+export type ExpirySweeper = PeriodicTask;
 
 /**
- * Runs sweepExpiredHolds every `intervalMs`. Uses setTimeout after each run (not setInterval), so
- * a slow sweep is never overlapped by the next one. Errors are logged, never thrown: a failed
- * sweep must not crash the API, and the next run will try again.
+ * Runs the sweep and the idempotency-key purge every `intervalMs` (see startPeriodic: never
+ * overlapping, errors logged, stop() waits for a run in progress).
  */
 export function startExpirySweeper(deps: {
   db: Database;
@@ -118,12 +115,11 @@ export function startExpirySweeper(deps: {
   idempotencyKeyTtlSeconds: number;
 }): ExpirySweeper {
   const { db, logger, intervalMs, batchSize, idempotencyKeyTtlSeconds } = deps;
-  let stopped = false;
-  let timer: NodeJS.Timeout | undefined;
-  let inFlight: Promise<void> | undefined;
-
-  const run = async () => {
-    try {
+  return startPeriodic({
+    name: 'expiry-sweeper',
+    intervalMs,
+    logger,
+    run: async () => {
       const result = await sweepExpiredHolds(db, { batchSize });
       const keysPurged = await purgeExpiredIdempotencyKeys(db, {
         batchSize,
@@ -132,31 +128,6 @@ export function startExpirySweeper(deps: {
       if (result.seatsFreed > 0 || result.holdsExpired > 0 || keysPurged > 0) {
         logger.info({ ...result, keysPurged }, 'expiry sweep');
       }
-    } catch (err) {
-      logger.error({ err }, 'expiry sweep failed');
-    }
-  };
-
-  const schedule = () => {
-    if (stopped) return;
-    timer = setTimeout(() => {
-      inFlight = run().finally(() => {
-        inFlight = undefined;
-        schedule();
-      });
-    }, intervalMs);
-    // Do not keep the process alive just for housekeeping.
-    timer.unref();
-  };
-
-  schedule();
-  logger.info({ intervalMs, batchSize }, 'expiry sweeper started');
-
-  return {
-    async stop() {
-      stopped = true;
-      clearTimeout(timer);
-      await inFlight;
     },
-  };
+  });
 }

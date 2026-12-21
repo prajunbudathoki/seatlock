@@ -36,6 +36,14 @@ const envSchema = z.object({
   PAYMENT_WEBHOOK_SECRET: z.string().min(32, 'must be at least 32 characters'),
   /** Reject webhooks whose signed timestamp is further than this from now (replay protection). */
   WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(1).default(300),
+  /** How long we wait for the gateway's answer. Past it, the payment is `unknown` (ADR-014). */
+  GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(1).default(10_000),
+  /** Reconciliation (FR-21, ADR-014). Interval 0 disables it (payments can then stay stuck). */
+  RECONCILE_INTERVAL_MS: z.coerce.number().int().min(0).default(15_000),
+  /** A payment is first reconciled this long after it was created (must exceed the timeout). */
+  RECONCILE_AFTER_SECONDS: z.coerce.number().int().min(1).default(60),
+  RECONCILE_MAX_BACKOFF_SECONDS: z.coerce.number().int().min(1).default(3600),
+  RECONCILE_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(50),
   /** How often the simulated gateway delivers queued webhooks (dev/docker). 0 = never. */
   WEBHOOK_DISPATCH_INTERVAL_MS: z.coerce.number().int().min(0).default(500),
 

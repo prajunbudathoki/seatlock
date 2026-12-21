@@ -17,7 +17,7 @@ import { users } from './users.js';
 
 /**
  * PRD §5.5. `unknown` means "we asked and never heard back": never treated as failed, because the
- * customer may have been charged (resolved by reconciliation, PR 7b).
+ * customer may have been charged (resolved by reconciliation, ADR-014).
  */
 export const paymentStatus = pgEnum('payment_status', [
   'initiated',
@@ -44,6 +44,13 @@ export const payments = pgTable(
     paymentToken: text('payment_token').notNull(),
     /** The gateway's id for the charge, once it has told us. */
     gatewayChargeId: text('gateway_charge_id'),
+    /**
+     * Reconciliation lease (ADR-014): the earliest time reconciliation may look at this payment
+     * again. Set on insert to now() + RECONCILE_AFTER_SECONDS, so the normal path (direct answer,
+     * webhook) always gets the first chance; pushed forward, with backoff, each time it is claimed.
+     */
+    nextReconcileAt: timestamp('next_reconcile_at', { withTimezone: true }).notNull().defaultNow(),
+    reconcileAttempts: integer('reconcile_attempts').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -55,9 +62,9 @@ export const payments = pgTable(
     // means a new hold and a new order.
     unique('payments_order_id_unique').on(t.orderId),
     unique('payments_gateway_charge_id_unique').on(t.gatewayChargeId),
-    // Reconciliation (PR 7b): payments still waiting for an outcome.
-    index('payments_unresolved_idx')
-      .on(t.createdAt)
+    // Reconciliation: unresolved payments that are due.
+    index('payments_reconcile_due_idx')
+      .on(t.nextReconcileAt)
       .where(sql`${t.status} IN ('initiated', 'unknown', 'refund_pending')`),
     check('payments_amount_non_negative', sql`${t.amountCents} >= 0`),
     check('payments_currency_usd', sql`${t.currency} = 'USD'`),

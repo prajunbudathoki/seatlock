@@ -1,14 +1,49 @@
+import type { Config } from '../../config/env.js';
 import type { Database, Transaction } from '../../db/client.js';
 import type { Logger } from '../../lib/logger.js';
 import type { HoldsRepository } from '../holds/holds.repository.js';
 import { runInTransaction } from '../idempotency/idempotency.js';
 import type { PaymentGateway } from './gateway.js';
-import type { PaymentContext, PaymentsRepository } from './payments.repository.js';
+import type { DuePayment, PaymentContext, PaymentsRepository } from './payments.repository.js';
+
+class GatewayTimeout extends Error {
+  override name = 'GatewayTimeout';
+}
+
+/** Gives up waiting after `ms`. Giving up is NOT the gateway saying no (ADR-014). */
+async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new GatewayTimeout(`${what}: no answer within ${String(ms)} ms`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What reconciling one payment did (logged, and counted by tests). */
+export type ReconcileAction =
+  | 'confirmed-or-refunded'
+  | 'failed'
+  | 'refunded'
+  | 'refund-requested'
+  | 'resubmitted'
+  | 'failed-never-charged'
+  | 'still-pending'
+  | 'anomaly'
+  | 'error';
 
 /** What the gateway told us about a payment, by webhook or by its direct answer. */
 export type PaymentOutcome =
   | { kind: 'succeeded'; chargeId: string }
-  | { kind: 'failed'; chargeId: string }
+  /** chargeId is null when the gateway never heard of the payment (reconciliation). */
+  | { kind: 'failed'; chargeId: string | null }
   | { kind: 'refunded'; chargeId: string };
 
 export type ApplyResult = 'applied' | 'ignored' | 'duplicate' | 'unknown-payment';
@@ -27,9 +62,10 @@ export function createPaymentsService(deps: {
   payments: PaymentsRepository;
   holds: HoldsRepository;
   gateway: PaymentGateway;
+  config: Pick<Config, 'GATEWAY_TIMEOUT_MS' | 'RECONCILE_BATCH_SIZE'>;
   logger: Logger;
 }) {
-  const { db, payments, holds, gateway, logger } = deps;
+  const { db, payments, holds, gateway, config, logger } = deps;
   const inFlight = new Set<Promise<void>>();
 
   /**
@@ -95,7 +131,11 @@ export function createPaymentsService(deps: {
   }
 
   /** FR-20: no money was taken. The hold is released and its seats are free at once. */
-  async function failed(tx: Transaction, p: PaymentContext, chargeId: string): Promise<Decision> {
+  async function failed(
+    tx: Transaction,
+    p: PaymentContext,
+    chargeId: string | null,
+  ): Promise<Decision> {
     if (p.status !== 'initiated' && p.status !== 'unknown') {
       return { result: 'ignored', note: `payment already ${p.status}` };
     }
@@ -106,7 +146,7 @@ export function createPaymentsService(deps: {
     await holds.freeSeatsOfHold(tx, p.holdId);
     await mustChange(payments.transitionOrder(tx, p.orderId, 'pending_payment', 'failed'), 'order');
     await mustChange(
-      payments.transitionPayment(tx, p.id, [...UNRESOLVED], 'failed', chargeId),
+      payments.transitionPayment(tx, p.id, [...UNRESOLVED], 'failed', chargeId ?? undefined),
       'payment',
     );
     return { result: 'applied', note: 'failed' };
@@ -119,10 +159,60 @@ export function createPaymentsService(deps: {
       : { result: 'ignored', note: `payment ${p.status}, not refund_pending` };
   }
 
+  async function reconcileOne(due: DuePayment): Promise<ReconcileAction> {
+    const charge = await withTimeout(
+      gateway.getCharge(due.id),
+      config.GATEWAY_TIMEOUT_MS,
+      'getCharge',
+    );
+    const log = { paymentId: due.id, status: due.status, attempts: due.attempts, charge };
+
+    if (due.status === 'refund_pending') {
+      if (!charge) {
+        logger.error(log, 'refund pending but the gateway has no charge');
+        return 'anomaly';
+      }
+      if (charge.status === 'refunded') {
+        await service.applyOutcome(due.id, { kind: 'refunded', chargeId: charge.chargeId });
+        return 'refunded';
+      }
+      // The refund request was lost or failed: ask again, same key, so it cannot refund twice.
+      await service.requestRefund(due.id, charge.chargeId);
+      return 'refund-requested';
+    }
+
+    // initiated or unknown: did the charge happen?
+    if (!charge) {
+      if (due.windowOpen) {
+        // Never reached the gateway (crash after commit, outage). The customer still means to
+        // pay and the seats are still theirs: try again.
+        await service.submit(due.id);
+        return 'resubmitted';
+      }
+      // Never charged, and too late to start: fail it and free the seats. If the original
+      // request still lands later, its success is refunded (success-after-failure, ADR-013).
+      await service.applyOutcome(due.id, { kind: 'failed', chargeId: null });
+      return 'failed-never-charged';
+    }
+    switch (charge.status) {
+      case 'succeeded':
+        await service.applyOutcome(due.id, { kind: 'succeeded', chargeId: charge.chargeId });
+        return 'confirmed-or-refunded';
+      case 'failed':
+        await service.applyOutcome(due.id, { kind: 'failed', chargeId: charge.chargeId });
+        return 'failed';
+      case 'pending':
+        return 'still-pending';
+      case 'refunded':
+        logger.error(log, 'gateway refunded a payment we never asked to refund');
+        return 'anomaly';
+    }
+  }
+
   const service = {
     /**
      * The ONE place a payment's outcome changes state, whoever reports it: a webhook, the
-     * gateway's direct answer, or (PR 7b) reconciliation. Every step is a guarded transition, so
+     * gateway's direct answer, or reconciliation. Every step is a guarded transition, so
      * applying the same outcome twice, or a stale one, changes nothing.
      */
     async applyOutcome(
@@ -140,7 +230,7 @@ export function createPaymentsService(deps: {
           if (event && !(await payments.recordEvent(tx, { ...event, paymentId }))) {
             return { status: 200, body: { result: 'duplicate' as const } };
           }
-          if (p.gatewayChargeId && p.gatewayChargeId !== outcome.chargeId) {
+          if (p.gatewayChargeId && outcome.chargeId && p.gatewayChargeId !== outcome.chargeId) {
             logger.error({ paymentId, outcome, known: p.gatewayChargeId }, 'charge id mismatch');
             if (event) await payments.setEventOutcome(tx, event.id, 'ignored');
             return { status: 200, body: { result: 'ignored' as const } };
@@ -164,7 +254,7 @@ export function createPaymentsService(deps: {
 
       const body = result.body as { result: ApplyResult; refund?: { chargeId: string } };
       // After commit, never inside the transaction (ADR-005). If this fails the payment stays
-      // refund_pending, and retrying with the same key is safe (PR 7b reconciliation does).
+      // refund_pending, and reconciliation retries it with the same key.
       if (body.refund) await service.requestRefund(paymentId, body.refund.chargeId);
       return body.result;
     },
@@ -184,13 +274,31 @@ export function createPaymentsService(deps: {
      */
     async submit(paymentId: string): Promise<void> {
       const p = await payments.find(paymentId);
-      if (p?.status !== 'initiated') return;
-      const result = await gateway.createCharge({
-        idempotencyKey: p.id,
-        amountCents: p.amountCents,
-        currency: 'USD',
-        paymentToken: p.paymentToken,
-      });
+      // 'unknown' too: reconciliation resubmits payments the gateway never received. Same key,
+      // so if it did receive the first attempt after all, this cannot charge twice.
+      if (p?.status !== 'initiated' && p?.status !== 'unknown') return;
+
+      let result;
+      try {
+        result = await withTimeout(
+          gateway.createCharge({
+            idempotencyKey: p.id,
+            paymentId: p.id,
+            amountCents: p.amountCents,
+            currency: 'USD',
+            paymentToken: p.paymentToken,
+          }),
+          config.GATEWAY_TIMEOUT_MS,
+          'createCharge',
+        );
+      } catch (err) {
+        // A timeout or a network error: the charge may or may not have happened. Never 'failed'
+        // (the customer may have been charged): 'unknown', for reconciliation to find out.
+        await payments.transitionPayment(db.orm, paymentId, ['initiated'], 'unknown');
+        logger.warn({ err, paymentId }, 'gateway did not answer: payment unknown');
+        return;
+      }
+
       if (result.status === 'failed') {
         logger.info({ paymentId, declineCode: result.declineCode }, 'charge declined');
         await service.applyOutcome(paymentId, { kind: 'failed', chargeId: result.chargeId });
@@ -200,8 +308,30 @@ export function createPaymentsService(deps: {
     },
 
     /**
+     * FR-21. Resolves payments still waiting for an outcome by asking the gateway what really
+     * happened, then applying that through the same applyOutcome as a webhook (ADR-014).
+     * Leased in batches, so several instances can run this at once.
+     */
+    async reconcileDue(): Promise<Record<string, number>> {
+      const tally: Record<string, number> = {};
+      for (const due of await payments.claimDue(config.RECONCILE_BATCH_SIZE)) {
+        let action: ReconcileAction;
+        try {
+          action = await reconcileOne(due);
+        } catch (err) {
+          // The gateway may be down: the lease has already moved on, with backoff.
+          logger.warn({ err, paymentId: due.id, attempts: due.attempts }, 'reconcile failed');
+          action = 'error';
+        }
+        tally[action] = (tally[action] ?? 0) + 1;
+      }
+      if (Object.keys(tally).length > 0) logger.info({ tally }, 'reconciliation');
+      return tally;
+    },
+
+    /**
      * submit() without making the client wait for the gateway. Errors are logged, never thrown:
-     * a payment left 'initiated' is found by reconciliation (PR 7b).
+     * a payment left 'initiated' is found by reconciliation.
      */
     submitInBackground(paymentId: string): void {
       const task = service

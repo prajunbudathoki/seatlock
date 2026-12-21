@@ -7,14 +7,25 @@
  */
 export interface PaymentGateway {
   createCharge(request: {
-    /** Our payment id. */
+    /** Our payment id: the same key for every attempt at this payment. */
     idempotencyKey: string;
+    /** Metadata the gateway echoes back in webhooks (real gateways have the same feature). */
+    paymentId: string;
     amountCents: number;
     currency: 'USD';
     paymentToken: string;
   }): Promise<ChargeResult>;
 
   refund(request: { chargeId: string; idempotencyKey: string }): Promise<void>;
+
+  /** What the gateway knows about the charge made with this idempotency key (reconciliation). */
+  getCharge(idempotencyKey: string): Promise<GatewayCharge | undefined>;
+}
+
+/** The gateway's own record of a charge: the truth reconciliation asks for (FR-21). */
+export interface GatewayCharge {
+  chargeId: string;
+  status: 'pending' | 'succeeded' | 'failed' | 'refunded';
 }
 
 /**
