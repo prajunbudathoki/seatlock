@@ -3,6 +3,7 @@ import { loadConfig } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { createAppWithServices } from './http/app.js';
 import { createLogger } from './lib/logger.js';
+import { startPeriodic } from './lib/periodic.js';
 import { startExpirySweeper } from './modules/holds/expiry-sweeper.js';
 import { SimulatedGateway, startWebhookDispatcher } from './modules/payments/simulated-gateway.js';
 
@@ -26,6 +27,20 @@ const dispatcher =
         secret: config.PAYMENT_WEBHOOK_SECRET,
         intervalMs: config.WEBHOOK_DISPATCH_INTERVAL_MS,
         logger,
+      })
+    : undefined;
+
+// FR-21: resolves payments stuck without an outcome (ADR-014). Unlike the sweeper, this one is
+// required: without it a lost webhook or a timeout leaves a payment unresolved.
+const reconciler =
+  config.RECONCILE_INTERVAL_MS > 0
+    ? startPeriodic({
+        name: 'payment-reconciler',
+        intervalMs: config.RECONCILE_INTERVAL_MS,
+        logger,
+        run: async () => {
+          await services.payments.reconcileDue();
+        },
       })
     : undefined;
 
@@ -64,7 +79,12 @@ function shutdown(signal: NodeJS.Signals): void {
     // Let a sweep in progress finish before closing the pool it is using.
     // In-flight charge submissions and deliveries finish first: stopping mid-call would leave a
     // payment 'initiated' for reconciliation to sort out.
-    Promise.all([services.payments.drain(), dispatcher?.stop(), sweeper?.stop()])
+    Promise.all([
+      services.payments.drain(),
+      dispatcher?.stop(),
+      sweeper?.stop(),
+      reconciler?.stop(),
+    ])
       .then(() => db.close())
       .catch((dbErr: unknown) => {
         logger.error({ err: dbErr }, 'error stopping sweeper or closing database pool');

@@ -41,6 +41,10 @@ export type AppConfig = Pick<
   | 'IDEMPOTENCY_KEY_TTL_SECONDS'
   | 'PAYMENT_WEBHOOK_SECRET'
   | 'WEBHOOK_TOLERANCE_SECONDS'
+  | 'GATEWAY_TIMEOUT_MS'
+  | 'RECONCILE_AFTER_SECONDS'
+  | 'RECONCILE_MAX_BACKOFF_SECONDS'
+  | 'RECONCILE_BATCH_SIZE'
 >;
 
 export interface AppDependencies {
@@ -82,12 +86,16 @@ export function createAppWithServices({
   const events = createEventsService({ events: createEventsRepository(db), venues });
   const holdsRepository = createHoldsRepository(db);
   const holds = createHoldsService({ db, holds: holdsRepository, claimSeats, config, logger });
-  const paymentsRepository = createPaymentsRepository(db);
+  const paymentsRepository = createPaymentsRepository(db, {
+    reconcileAfterSeconds: config.RECONCILE_AFTER_SECONDS,
+    maxBackoffSeconds: config.RECONCILE_MAX_BACKOFF_SECONDS,
+  });
   const payments = createPaymentsService({
     db,
     payments: paymentsRepository,
     holds: holdsRepository,
     gateway,
+    config,
     logger,
   });
   const orders = createOrdersService({

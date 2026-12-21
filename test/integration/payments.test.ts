@@ -279,7 +279,7 @@ describe('money is never kept without a booking (NFR-2)', () => {
     const ctx = await setup();
     const { orderId, paymentId } = await annCheckedOut(ctx, [ctx.seatIds[0] as string]);
     const [success] = gateway.takeOutbox() as [WebhookEvent];
-    // We concluded the payment failed (PR 7b: a timeout treated by reconciliation), released the
+    // We concluded the payment failed (e.g. reconciliation found no charge after the window closed), released the
     // seats... and then the gateway reports that the charge went through after all.
     await payments.applyOutcome(paymentId, { kind: 'failed', chargeId: success.data.chargeId });
 

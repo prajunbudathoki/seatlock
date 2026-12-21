@@ -1,6 +1,6 @@
 # ADR-013: Payments: gateway behind an interface, outcomes by verified webhook, one place that applies them
 
-- Status: Accepted (implements ADR-005, first half)
+- Status: Accepted (implements ADR-005, first half; completed by ADR-014)
 - Date: 2026-12-21
 
 ## Context
@@ -65,7 +65,7 @@ Because `now()` is the transaction start (Phase 6 lesson), the only possible mis
 ## Consequences
 
 - PR 7b must route reconciliation through `applyOutcome` too: one state machine, many reporters.
-- A payment stuck `initiated` (crash, lost webhook) and a refund stuck `refund_pending` have no automatic resolution until 7b.
+- A payment stuck `initiated` (crash, lost webhook) and a refund stuck `refund_pending` have no automatic resolution until 7b. *(Resolved by ADR-014: the reconciler.)*
 - The simulated gateway forgets charges on restart; in dev, reconciliation (7b) would then see "not found".
 
 ## Revisit when

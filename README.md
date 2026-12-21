@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phase 7a (payments, webhooks, confirmation, refunds) complete, pending merge. Phase 7b (timeouts and reconciliation) next. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phase 7 (payments, webhooks, confirmation, refunds, timeouts and reconciliation) complete, pending merge of PR 7b. Phase 8 (observability and load testing) next. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -61,7 +61,7 @@ npm test
 | POST | `/v1/events/:id/holds` | Bearer | Hold 1–8 seats for 10 minutes, all or nothing (409 lists unavailable seats) |
 | GET | `/v1/holds/:id` | Bearer (owner) | Your hold, with seats and total |
 | DELETE | `/v1/holds/:id` | Bearer (owner) | Release your hold; seats are free immediately. Idempotent (204); 409 once checkout has started |
-| POST | `/v1/holds/:id/checkout` | Bearer (owner), `Idempotency-Key` required | Body `{"paymentToken": "sim_ok"}` (or `sim_decline`). Turns your hold into an order and starts the payment; seats are kept for the payment window (15 min). Poll the order for the outcome |
+| POST | `/v1/holds/:id/checkout` | Bearer (owner), `Idempotency-Key` required | Body `{"paymentToken": "sim_ok"}`. Other simulated tokens: `sim_decline`, `sim_timeout` (charged, but the answer comes too late), `sim_timeout_decline`, `sim_no_webhook` (charged, webhook never sent; the reconciler finds it). Turns your hold into an order and starts the payment; seats are kept for the payment window (15 min). Poll the order for the outcome |
 | POST | `/v1/webhooks/payments` | HMAC signature (`SeatLock-Signature`) | Payment outcomes from the (simulated) gateway |
 | GET | `/v1/orders`, `/v1/orders/:id` | Bearer (owner, or admin for one order) | Your orders, with the prices you were charged |
 
@@ -81,7 +81,8 @@ npm run bench:holds                                          # row locks vs cond
 - **Expiry does not depend on a job:** with no sweeper running, an expired seat can be held by the next customer (`expiry-sweeper.test.ts`). The sweeper only tidies stored rows. It runs flat out against 50 grabbing customers with 0 deadlocks (`expiry-concurrency.test.ts`). Removing both its `ORDER BY` and `SKIP LOCKED` brings deadlocks back.
 - **One hold, one order:** 20 simultaneous checkouts of one hold, with the same key or with 20 different keys, create exactly one order (`checkout-concurrency.test.ts`). With the hold guard and `UNIQUE(hold_id)` removed, 20 of 20 created an order.
 - **Payments never leave money without a seat:** a late payment is honored only if its seats are still its own or free; otherwise the order is cancelled and refunded (`payments.test.ts`). A late payment racing another customer for the seat: exactly one gets it, every run, and the loser is refunded (`payments-concurrency.test.ts`). The same webhook 5 times changes state once.
-- Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md), [ADR-011](docs/decisions/011-lock-order-and-expiry-sweeper.md), [ADR-012](docs/decisions/012-idempotency-and-checkout.md), [ADR-013](docs/decisions/013-payments-gateway-and-webhooks.md).
+- **Uncertainty is resolved, not guessed:** a gateway timeout leaves the payment `unknown` (never `failed`), and a background reconciler asks the gateway what happened. Timeouts, lost webhooks, crashes after commit, outages and failed refunds all settle (`reconciliation.test.ts`). In a 20-buyer scenario with webhooks dropped, duplicated and shuffled, every payment resolves, and the gateway's captured charges equal our succeeded payments. Treating a timeout as `failed` made 9 of 16 of those tests fail, and left the gateway holding money for an order we had failed.
+- Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md), [ADR-011](docs/decisions/011-lock-order-and-expiry-sweeper.md), [ADR-012](docs/decisions/012-idempotency-and-checkout.md), [ADR-013](docs/decisions/013-payments-gateway-and-webhooks.md), [ADR-014](docs/decisions/014-payment-reconciliation.md).
 
 ## Scripts
 

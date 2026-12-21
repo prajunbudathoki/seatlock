@@ -50,6 +50,13 @@
       "when": 1797821789376,
       "tag": "0006_create_payments_and_bookings",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797824412763,
+      "tag": "0007_payment_reconciliation_lease",
+      "breakpoints": true
     }
   ]
 }

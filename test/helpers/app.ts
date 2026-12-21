@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import request from 'supertest';
-import { loadConfig } from '../../src/config/env.js';
+import { loadConfig, type Config } from '../../src/config/env.js';
 import type { Database } from '../../src/db/client.js';
 import { createApp, createAppWithServices } from '../../src/http/app.js';
 import { createLogger } from '../../src/lib/logger.js';
@@ -20,11 +20,17 @@ export function buildTestApp(db: Database, options: { claimSeats?: SeatClaim } =
   });
 }
 
-/** The app plus its simulated gateway and payments service, for payment tests. */
-export function buildPaymentsTestApp(db: Database) {
-  const gateway = new SimulatedGateway();
+/**
+ * The app plus its simulated gateway and payments service, for payment tests. `config` overrides
+ * let tests shorten timeouts (e.g. GATEWAY_TIMEOUT_MS) instead of waiting seconds.
+ */
+export function buildPaymentsTestApp(
+  db: Database,
+  { config = {}, slowResponseMs }: { config?: Partial<Config>; slowResponseMs?: number } = {},
+) {
+  const gateway = new SimulatedGateway(slowResponseMs === undefined ? {} : { slowResponseMs });
   const { app, services } = createAppWithServices({
-    config: loadConfig(),
+    config: { ...loadConfig(), ...config },
     logger: silentLogger,
     db,
     gateway,

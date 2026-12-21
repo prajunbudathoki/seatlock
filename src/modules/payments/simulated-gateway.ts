@@ -1,15 +1,62 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from '../../lib/logger.js';
-import type { ChargeResult, PaymentGateway, WebhookEvent, WebhookEventType } from './gateway.js';
+import { startPeriodic, type PeriodicTask } from '../../lib/periodic.js';
+import type {
+  ChargeResult,
+  GatewayCharge,
+  PaymentGateway,
+  WebhookEvent,
+  WebhookEventType,
+} from './gateway.js';
 import { SIGNATURE_HEADER, signWebhook } from './webhook-signature.js';
 
+/** How the gateway behaves for a token, like a real gateway's test cards (FR-16). */
+interface Behaviour {
+  outcome: 'succeeded' | 'failed';
+  declineCode?: string;
+  /** Answer only after `slowResponseMs`: longer than our timeout, so we see a timeout. */
+  slowAnswer?: boolean;
+  /** Whether a webhook is sent at all. */
+  webhook: boolean;
+}
+
+const BEHAVIOURS: Record<string, Behaviour> = {
+  sim_ok: { outcome: 'succeeded', webhook: true },
+  sim_decline: { outcome: 'failed', declineCode: 'card_declined', webhook: true },
+  // Charged, but the answer comes too late: we time out not knowing.
+  sim_timeout: { outcome: 'succeeded', slowAnswer: true, webhook: true },
+  sim_timeout_decline: {
+    outcome: 'failed',
+    declineCode: 'card_declined',
+    slowAnswer: true,
+    webhook: true,
+  },
+  // Charged and answered, but the webhook is lost: only reconciliation can learn the outcome.
+  sim_no_webhook: { outcome: 'succeeded', webhook: false },
+};
+const INVALID_TOKEN: Behaviour = { outcome: 'failed', declineCode: 'invalid_token', webhook: true };
+
+interface Charge {
+  id: string;
+  paymentId: string;
+  amountCents: number;
+  status: 'succeeded' | 'failed' | 'refunded';
+  declineCode?: string;
+}
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms).unref();
+  });
+
 /**
- * A stand-in for an external payment gateway (FR-16, ADR-013). Behaviour is chosen by the payment
- * token, like a real gateway's test cards:
+ * A stand-in for an external payment gateway (FR-16, ADR-013, ADR-014). Behaviour is chosen by
+ * the payment token (see BEHAVIOURS); anything unknown is declined as 'invalid_token'.
  *
- *   sim_ok       accepted; `charge.succeeded` webhook follows
- *   sim_decline  declined at once; `charge.failed` webhook follows too (real gateways send both)
- *   anything else: declined as 'invalid_token'
+ * Tests can also make it misbehave, the ways a network and a remote system can:
+ *   dropRequests    every call fails before reaching it (outage): nothing is recorded
+ *   arrivalDelayMs  a charge request reaches it this late (after we may have given up)
+ *   failRefunds     refund requests fail
  *
  * Webhooks go to an outbox. Something must deliver them: the dispatcher (dev) or a test, which can
  * deliver them late, twice, out of order, or not at all.
@@ -18,59 +65,70 @@ import { SIGNATURE_HEADER, signWebhook } from './webhook-signature.js';
  * real gateway is durable. SeatLock only ever talks to it through PaymentGateway.
  */
 export class SimulatedGateway implements PaymentGateway {
-  private readonly charges = new Map<
-    string,
-    {
-      id: string;
-      paymentId: string;
-      amountCents: number;
-      status: 'pending' | 'succeeded' | 'failed' | 'refunded';
-    }
-  >();
-  private readonly refunds = new Set<string>();
+  dropRequests = false;
+  arrivalDelayMs = 0;
+  failRefunds = false;
+  /** How many times each method was called (the reconciliation lease experiment counts them). */
+  readonly calls = { createCharge: 0, getCharge: 0, refund: 0 };
+
+  private readonly slowResponseMs: number;
+  private charges = new Map<string, Charge>();
+  private refunds = new Set<string>();
   private outbox: WebhookEvent[] = [];
 
-  createCharge(request: Parameters<PaymentGateway['createCharge']>[0]): Promise<ChargeResult> {
-    // Idempotent: the same key returns the same charge and never charges twice.
-    const existing = this.charges.get(request.idempotencyKey);
-    if (existing) return Promise.resolve(this.resultOf(existing));
-
-    const charge = {
-      id: `ch_${randomUUID()}`,
-      paymentId: request.idempotencyKey,
-      amountCents: request.amountCents,
-      status: request.paymentToken === 'sim_ok' ? ('succeeded' as const) : ('failed' as const),
-    };
-    this.charges.set(request.idempotencyKey, charge);
-    this.emit(charge.status === 'succeeded' ? 'charge.succeeded' : 'charge.failed', charge);
-    // The caller hears "pending" for an accepted charge: the outcome is the webhook's to tell.
-    return Promise.resolve(
-      charge.status === 'succeeded'
-        ? { chargeId: charge.id, status: 'pending' }
-        : {
-            chargeId: charge.id,
-            status: 'failed',
-            declineCode: this.declineCode(request.paymentToken),
-          },
-    );
+  constructor(options: { slowResponseMs?: number } = {}) {
+    this.slowResponseMs = options.slowResponseMs ?? 30_000;
   }
 
-  refund({
-    chargeId,
-    idempotencyKey,
-  }: {
-    chargeId: string;
-    idempotencyKey: string;
-  }): Promise<void> {
-    if (this.refunds.has(idempotencyKey)) return Promise.resolve();
+  async createCharge(
+    request: Parameters<PaymentGateway['createCharge']>[0],
+  ): Promise<ChargeResult> {
+    this.calls.createCharge += 1;
+    if (this.dropRequests) throw new Error('connect ECONNREFUSED (simulated gateway outage)');
+    if (this.arrivalDelayMs > 0) await sleep(this.arrivalDelayMs);
+
+    // Idempotent: the same key returns the same charge and never charges twice.
+    const existing = this.charges.get(request.idempotencyKey);
+    if (existing) return this.resultOf(existing);
+
+    const behaviour = BEHAVIOURS[request.paymentToken] ?? INVALID_TOKEN;
+    const charge: Charge = {
+      id: `ch_${randomUUID()}`,
+      paymentId: request.paymentId,
+      amountCents: request.amountCents,
+      status: behaviour.outcome,
+      ...(behaviour.declineCode ? { declineCode: behaviour.declineCode } : {}),
+    };
+    this.charges.set(request.idempotencyKey, charge);
+    if (behaviour.webhook) {
+      this.emit(charge.status === 'succeeded' ? 'charge.succeeded' : 'charge.failed', charge);
+    }
+    if (behaviour.slowAnswer) await sleep(this.slowResponseMs);
+    return this.resultOf(charge);
+  }
+
+  async getCharge(idempotencyKey: string): Promise<GatewayCharge | undefined> {
+    this.calls.getCharge += 1;
+    if (this.dropRequests) throw new Error('connect ECONNREFUSED (simulated gateway outage)');
+    await Promise.resolve();
+    const charge = this.charges.get(idempotencyKey);
+    return charge && { chargeId: charge.id, status: charge.status };
+  }
+
+  async refund({ chargeId, idempotencyKey }: { chargeId: string; idempotencyKey: string }) {
+    this.calls.refund += 1;
+    if (this.dropRequests || this.failRefunds) {
+      throw new Error('refund failed (simulated gateway fault)');
+    }
+    await Promise.resolve();
+    if (this.refunds.has(idempotencyKey)) return;
     const charge = [...this.charges.values()].find((c) => c.id === chargeId);
     if (charge?.status !== 'succeeded') {
-      return Promise.reject(new Error(`cannot refund charge ${chargeId}: not succeeded`));
+      throw new Error(`cannot refund charge ${chargeId}: not succeeded`);
     }
     this.refunds.add(idempotencyKey);
     charge.status = 'refunded';
     this.emit('charge.refunded', charge);
-    return Promise.resolve();
   }
 
   /** Takes every queued webhook event, oldest first. */
@@ -85,27 +143,39 @@ export class SimulatedGateway implements PaymentGateway {
     this.outbox.unshift(...events);
   }
 
-  /** Payments the gateway holds money for (charged, not refunded): its view of "money taken". */
+  /**
+   * One entry per charge the gateway holds money for (charged, not refunded): its view of
+   * "money taken". A payment charged twice appears twice.
+   */
   capturedPaymentIds(): string[] {
     return [...this.charges.values()]
       .filter((c) => c.status === 'succeeded')
       .map((c) => c.paymentId);
   }
 
-  private resultOf(charge: { id: string; status: string }): ChargeResult {
+  /** Forgets everything (tests share one gateway across a file). */
+  reset(): void {
+    this.charges = new Map();
+    this.refunds = new Set();
+    this.outbox = [];
+    this.dropRequests = false;
+    this.arrivalDelayMs = 0;
+    this.failRefunds = false;
+    this.calls.createCharge = this.calls.getCharge = this.calls.refund = 0;
+  }
+
+  private resultOf(charge: Charge): ChargeResult {
+    // An accepted charge is "pending" to the caller: the outcome is the webhook's to tell.
     return charge.status === 'failed'
-      ? { chargeId: charge.id, status: 'failed', declineCode: 'card_declined' }
+      ? {
+          chargeId: charge.id,
+          status: 'failed',
+          declineCode: charge.declineCode ?? 'card_declined',
+        }
       : { chargeId: charge.id, status: 'pending' };
   }
 
-  private declineCode(token: string): string {
-    return token === 'sim_decline' ? 'card_declined' : 'invalid_token';
-  }
-
-  private emit(
-    type: WebhookEventType,
-    charge: { id: string; paymentId: string; amountCents: number },
-  ): void {
+  private emit(type: WebhookEventType, charge: Charge): void {
     this.outbox.push({
       id: `evt_${randomUUID()}`,
       type,
@@ -142,44 +212,25 @@ export function startWebhookDispatcher(deps: {
   secret: string;
   intervalMs: number;
   logger: Logger;
-}): { stop(): Promise<void> } {
+}): PeriodicTask {
   const { gateway, url, secret, intervalMs, logger } = deps;
-  let stopped = false;
-  let timer: NodeJS.Timeout | undefined;
-  let inFlight: Promise<void> | undefined;
-
-  const deliver = async () => {
-    const retry: WebhookEvent[] = [];
-    for (const event of gateway.takeOutbox()) {
-      const { body, headers } = signedWebhook(event, secret);
-      try {
-        const res = await fetch(url, { method: 'POST', body, headers });
-        if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
-      } catch (err) {
-        logger.warn({ err, eventId: event.id }, 'webhook delivery failed, will retry');
-        retry.push(event);
+  return startPeriodic({
+    name: 'webhook-dispatcher',
+    intervalMs,
+    logger,
+    run: async () => {
+      const retry: WebhookEvent[] = [];
+      for (const event of gateway.takeOutbox()) {
+        const { body, headers } = signedWebhook(event, secret);
+        try {
+          const res = await fetch(url, { method: 'POST', body, headers });
+          if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+        } catch (err) {
+          logger.warn({ err, eventId: event.id }, 'webhook delivery failed, will retry');
+          retry.push(event);
+        }
       }
-    }
-    if (retry.length > 0) gateway.requeue(retry);
-  };
-
-  const schedule = () => {
-    if (stopped) return;
-    timer = setTimeout(() => {
-      inFlight = deliver().finally(() => {
-        inFlight = undefined;
-        schedule();
-      });
-    }, intervalMs);
-    timer.unref();
-  };
-  schedule();
-
-  return {
-    async stop() {
-      stopped = true;
-      clearTimeout(timer);
-      await inFlight;
+      if (retry.length > 0) gateway.requeue(retry);
     },
-  };
+  });
 }
