@@ -69,6 +69,58 @@ const CHECKS: { invariant: string; sql: string }[] = [
           OR (SELECT count(*) FROM order_items i WHERE i.order_id = o.id)
              <> (SELECT count(*) FROM hold_seats hs WHERE hs.hold_id = o.hold_id)`,
   },
+  {
+    // NFR-2, the money invariant: wherever money was taken (payment succeeded), the order is
+    // confirmed with a booking for every item. Money that could not be honored is never left
+    // 'succeeded': it is refund_pending or refunded.
+    invariant: 'money taken means a confirmed order with every seat booked',
+    sql: `
+      SELECT p.id AS payment_id, o.id AS order_id, o.status AS order_status,
+             (SELECT count(*) FROM bookings b WHERE b.order_id = o.id) AS bookings,
+             (SELECT count(*) FROM order_items i WHERE i.order_id = o.id) AS items
+        FROM payments p
+        JOIN orders o ON o.id = p.order_id
+       WHERE p.status = 'succeeded'
+         AND (o.status <> 'confirmed'
+              OR (SELECT count(*) FROM bookings b WHERE b.order_id = o.id)
+                 <> (SELECT count(*) FROM order_items i WHERE i.order_id = o.id))`,
+  },
+  {
+    // The reverse: a confirmed order was paid for, and its hold was converted.
+    invariant: 'a confirmed order has a succeeded payment and a converted hold',
+    sql: `
+      SELECT o.id AS order_id, p.status AS payment_status, h.status AS hold_status
+        FROM orders o
+        JOIN holds h ON h.id = o.hold_id
+        LEFT JOIN payments p ON p.order_id = o.id
+       WHERE o.status = 'confirmed'
+         AND (p.status IS DISTINCT FROM 'succeeded' OR h.status <> 'converted')`,
+  },
+  {
+    // Refunds only ever belong to orders that did not go ahead.
+    invariant: 'a refund belongs to a cancelled or failed order',
+    sql: `
+      SELECT p.id AS payment_id, p.status, o.status AS order_status
+        FROM payments p JOIN orders o ON o.id = p.order_id
+       WHERE p.status IN ('refund_pending', 'refunded') AND o.status NOT IN ('cancelled', 'failed')`,
+  },
+  {
+    // A seat is sold exactly when it has a booking (the booking is the record of the sale).
+    invariant: 'a seat is sold if and only if it has a booking',
+    sql: `
+      SELECT s.id AS seat_id, s.status, b.id AS booking_id
+        FROM event_seats s
+        LEFT JOIN bookings b ON b.event_seat_id = s.id
+       WHERE (s.status = 'sold') <> (b.id IS NOT NULL)`,
+  },
+  {
+    // What we charge is what the order says.
+    invariant: "a payment's amount is its order's total",
+    sql: `
+      SELECT p.id AS payment_id, p.amount_cents, o.total_cents
+        FROM payments p JOIN orders o ON o.id = p.order_id
+       WHERE p.amount_cents <> o.total_cents`,
+  },
 ];
 
 export async function findInvariantViolations(db: Database): Promise<InvariantViolation[]> {

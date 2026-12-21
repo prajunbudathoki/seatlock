@@ -29,6 +29,16 @@ const envSchema = z.object({
   /** How long a completed Idempotency-Key is remembered (PRD §8: 24 h). */
   IDEMPOTENCY_KEY_TTL_SECONDS: z.coerce.number().int().min(60).default(86_400),
 
+  /**
+   * Payments (ADR-013). The webhook secret is shared with the gateway, which signs every webhook
+   * with it (HMAC-SHA256). 32+ characters, like JWT_SECRET.
+   */
+  PAYMENT_WEBHOOK_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  /** Reject webhooks whose signed timestamp is further than this from now (replay protection). */
+  WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(1).default(300),
+  /** How often the simulated gateway delivers queued webhooks (dev/docker). 0 = never. */
+  WEBHOOK_DISPATCH_INTERVAL_MS: z.coerce.number().int().min(0).default(500),
+
   /** Expiry sweeper (ADR-004, ADR-011). 0 disables it: correctness never depends on it. */
   EXPIRY_SWEEP_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
   EXPIRY_SWEEP_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(500),
