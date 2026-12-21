@@ -189,6 +189,25 @@ COMMIT
 
 **Timestamps never travel through JavaScript.** A seat's `held_until` is copied from its hold row in SQL (`heldUntilOfHold`). A JS `Date` has milliseconds, `timestamptz` microseconds: the round trip made seats expire up to 1 ms before their hold, which the `a held seat expires exactly when its hold does` invariant caught in Phase 6.
 
+### Payments (Phase 7a, ADR-013)
+
+```
+checkout tx: … + INSERT payments ('initiated')          COMMIT → 201 (order pending_payment)
+after commit: gateway.createCharge(idempotencyKey = payment.id)    no transaction, no locks
+   declined → applyOutcome(failed)          accepted → wait for webhook
+POST /v1/webhooks/payments (raw body, HMAC, ±5 min) → applyOutcome(outcome, event)
+```
+
+`applyOutcome` (`payments.service.ts`) is the only place payment outcomes change state. One transaction: record the event (`payment_events` PK = dedupe), then guarded transitions:
+
+- **succeeded:** lock the order's seats (id order) → all still ours or effectively free? → seats `sold` + bookings, hold `converted`, order `confirmed`, payment `succeeded`. Otherwise release, order `cancelled`, payment `refund_pending`, and request the refund **after commit**.
+- **failed:** lock the hold's seats → hold `released`, seats free, order `failed`, payment `failed`.
+- **refunded:** `refund_pending` → `refunded`.
+
+Lock order everywhere: seats → hold → order → payment (ADR-011). Backstops: `bookings UNIQUE(event_seat_id)`, `payments UNIQUE(order_id)`, bookings must be order items.
+
+**Simulated gateway** (`simulated-gateway.ts`): `PaymentGateway` implementation, behaviour by token (`sim_ok`, `sim_decline`). In `server.ts` a dispatcher delivers its outbox over real HTTP, signed, to this process; tests drain the outbox themselves. `createAppWithServices` exposes `payments.drain()` so shutdown and tests can wait for background submissions.
+
 ### Health check
 
 `GET /health` runs `SELECT 1`. It returns 200 when the database answers and 503 when it does not, so Docker or a load balancer stops routing traffic to an instance that cannot serve it.

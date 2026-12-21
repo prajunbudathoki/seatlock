@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-18
+Last updated: 2026-12-21
 
-**Current phase: Phase 6 (Checkout and idempotency). Implemented on `feat/checkout`, awaiting PR and CI.** Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 7 (Payments). PR 7a (payments and confirmation) implemented on `feat/payments`, awaiting PR and CI. PR 7b (uncertainty: timeouts, reconciliation) next.** Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -14,8 +14,8 @@ Last updated: 2026-12-18
 | 3. Events and seats | Venues, events, price tiers, seat map | ✅ Done |
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
-| 6. Checkout | Idempotency, orders | 🔄 In review |
-| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ⬜ |
+| 6. Checkout | Idempotency, orders | ✅ Done |
+| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | 🔄 In progress (7a) |
 | 8. Observability and load | Metrics, k6, performance report | ⬜ |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
@@ -74,19 +74,30 @@ Last updated: 2026-12-18
 - [x] Naive demo stabilised: pool warmed before the race (CI had shown 7/20 with a cold pool)
 - **Exit:** ✅ With no sweeper, an expired seat is held by the next customer (PRD §11 #3). ✅ Sweeper safe to run concurrently: 4 sweepers split 10 seats and 5 holds with no double count. ✅ Sweeper flat out against 50 customers on the same rows, 10 runs: no 5xx, no double booking, invariants hold, 0 deadlocks (`pg_stat_database`). ✅ Release racing 20 grabbers, 15 runs: at most one grabber wins per run, and grabbers do win (the race is real). **Mutation-tested:** sweeper without `ORDER BY` and `SKIP LOCKED` → deadlocks in 2 of 3 runs; either guard alone → 0 (ADR-011). 136/136 tests passing locally. ✅ CI green on PR #5 and `master` (136/136; on CI the sweeper race also recorded 0 deadlocks, and the warmed naive demo showed 20/20 winners).
 
-### Phase 6: Checkout and idempotency 🔄
+### Phase 6: Checkout and idempotency ✅
 - [x] `0005_create_orders_and_idempotency` (hand-reordered: drizzle-kit again put a unique constraint after the foreign key needing it): `orders` with `UNIQUE(hold_id)` and composite FKs to the hold's user and event; `order_items` with price snapshots, FK to `hold_seats`; `idempotency_keys`
 - [x] `POST /v1/holds/:id/checkout` (FR-13/14): seats-first lock, lock-then-verify seat count, hold → `payment_pending` with a 15-min window (`PAYMENT_WINDOW_SECONDS`), seats extended in SQL, order + items in one statement
 - [x] `GET /v1/orders`, `GET /v1/orders/:id` (owner; admin for one order; 404 otherwise)
 - [x] Idempotency (PRD §8, ADR-012): `runInTransaction` stores the response in the same transaction as the work; advisory lock for "in progress" (409, no waiting); 422 on fingerprint mismatch; successes only; 24 h retention, purged by the sweeper. Required on checkout, optional on hold creation (FR-10b done)
 - [x] **Bug found and fixed (from Phase 4):** seats' `held_until` went through a JS `Date` and lost microseconds, so seats expired up to 1 ms before their hold. New invariant caught it (failed in 10 existing tests); seats now copy the expiry in SQL
 - [x] Invariants: held seat expires with its hold; pending orders and payment_pending holds pair up; order items = hold seats, total = sum
-- **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ⬜ CI.
+- **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ✅ CI green on PR #6 and `master` (164/164; race outcomes on CI matched local: same-key 20 created + 380 in-progress, checkout vs release 9/11, expiry race 16/24).
 
 ### Phase 7: Payments
-- [ ] Simulated gateway with configurable failure modes; HMAC-signed webhooks
-- [ ] Confirmation rule (FR-18), refunds (FR-19), failure handling (FR-20), reconciliation (FR-21)
-- **Exit:** every scenario in PRD §11 #5–7 has a passing test; no reachable state has money without a booking or a refund.
+**PR 7a: payments and confirmation** 🔄
+- [x] `0006_create_payments_and_bookings`: `payments` (one per order), `payment_events` (webhook dedupe), `bookings` (`UNIQUE(event_seat_id)`, must be order items)
+- [x] `PaymentGateway` interface; simulated gateway (`sim_ok`, `sim_decline`) with an outbox and an HTTP dispatcher (dev/Docker)
+- [x] Checkout takes `paymentToken`, creates the payment, submits it after commit (payment id = gateway idempotency key)
+- [x] `POST /v1/webhooks/payments`: HMAC over raw body, timestamp tolerance, dedupe in the same transaction
+- [x] `applyOutcome`: FR-18 confirmation (lock, then decide), FR-19 cancel + refund, FR-20 failure, success-after-failure refund
+- [x] NFR-2 and NFR-1 invariants (money ⇒ confirmed + booked; sold ⇔ booking; refunds only on cancelled/failed; amount = total)
+- [x] ADR-013
+- **7a exit:** ✅ PRD §11 #5 (decline never confirms; seats free at once). ✅ §11 #7 (same webhook ×5 sequential and concurrent: one change). ✅ Late success honored when seats are free; refunded when not. ✅ Late success vs grabber, 20 runs ×3: exactly one owner every run, both outcomes seen. ✅ Real server: success confirmed via HTTP webhook, decline failed at once. **Mutation-tested:** no dedupe → still correct (guards), wrong reporting; no seat check → confirmed over another's valid hold, and a 500 on the next payment; no seat check + no `UNIQUE` → a seat sold twice. 181/181 tests passing locally. ⬜ CI.
+
+**PR 7b: uncertainty** ⬜
+- [ ] Gateway timeouts → `unknown`; slow, lost, out-of-order webhooks; crash between commit and submission
+- [ ] Reconciliation job (FR-21) through `applyOutcome`; retrying refunds stuck in `refund_pending`
+- **Exit:** PRD §11 #6: payment-after-expiry and timeout scenarios end `confirmed`, or `cancelled` + `refunded`. Nothing stuck. No reachable state has money without a booking or a refund.
 
 ### Phase 8: Observability and load
 - [ ] Metrics endpoint plus a dashboard; k6 ticket-drop scenario
@@ -109,14 +120,15 @@ Last updated: 2026-12-18
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
-- Checkout creates the order but no payment yet; the response is the order in `pending_payment`. Payments, the gateway, and the "one payment" half of PRD §11 #4 are Phase 7.
-- A `pending_payment` order whose window passes stays `pending_payment` (its seats become effectively available). Nothing resolves it until Phase 7's payment outcome and reconciliation.
+- Until PR 7b: a payment left `initiated` (crash after commit, lost webhook) or `refund_pending` (refund call failed) is not resolved automatically.
+- The simulated gateway keeps charges in memory: a restart forgets them.
+- Gateway calls have no timeout yet (the simulation answers instantly). PR 7b adds one, leading to `unknown`.
 - `GET /v1/orders` is capped at 100, not paginated.
 - An idempotent replay returns the response as it was, even if the order has since changed (by design, ADR-012).
 - Stored seat and hold rows can be stale for up to one sweep interval (30 s default), longer for rows the sweeper skipped because a request had them locked. Correctness never depends on them (ADR-004); direct SQL readers must use effective status.
 - The sweeper runs in every API instance. That is safe (`SKIP LOCKED`) but redundant work with many instances. Revisit with pg-boss if a job ever needs to run exactly once.
 - Hold creation locks the user's own stale hold rows before seats, the one exception to ADR-011's lock order. A same-user, same-millisecond release + create could deadlock; Postgres detects it and the transaction retries.
 - Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
-- The test suite now takes about 85 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s; checkout races about 15 s).
+- The test suite now takes about 110 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s; checkout races about 15 s).
 - No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

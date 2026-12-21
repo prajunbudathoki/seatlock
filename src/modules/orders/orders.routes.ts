@@ -6,8 +6,11 @@ import type { TokenService } from '../auth/tokens.js';
 import { parseIdempotencyKey, requestFingerprint, sendResult } from '../idempotency/idempotency.js';
 import type { OrdersService } from './orders.service.js';
 
-/** Checkout takes no options yet. Reject unknown fields rather than silently ignoring them. */
-const checkoutBody = z.strictObject({});
+/**
+ * A payment token from the gateway's client-side SDK (simulated: `sim_ok`, `sim_decline`). Never
+ * card data (NFR-5). Unknown fields are rejected rather than silently ignored.
+ */
+const checkoutBody = z.strictObject({ paymentToken: z.string().min(1).max(200) });
 
 export function ordersRouter(deps: { tokens: TokenService; orders: OrdersService }): Router {
   const router = Router();
@@ -19,7 +22,10 @@ export function ordersRouter(deps: { tokens: TokenService; orders: OrdersService
     const key = parseIdempotencyKey(req.get('Idempotency-Key'), { required: true });
     const body = checkoutBody.parse(req.body ?? {});
     const fingerprint = requestFingerprint(req.method, `${req.baseUrl}${req.path}`, body);
-    sendResult(res, await deps.orders.checkout(userId, holdId, { userId, key, fingerprint }));
+    sendResult(
+      res,
+      await deps.orders.checkout(userId, holdId, body.paymentToken, { userId, key, fingerprint }),
+    );
   });
 
   router.get('/orders', authenticate(deps.tokens), async (req, res) => {

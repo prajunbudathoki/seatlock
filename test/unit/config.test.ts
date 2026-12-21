@@ -4,6 +4,7 @@ import { ConfigError, loadConfig } from '../../src/config/env.js';
 const valid = {
   DATABASE_URL: 'postgres://user:pass@localhost:5432/app',
   JWT_SECRET: 'unit-test-secret-0123456789-0123456789',
+  PAYMENT_WEBHOOK_SECRET: 'unit-test-webhook-secret-0123456789-0123',
 };
 
 describe('loadConfig', () => {
@@ -22,6 +23,15 @@ describe('loadConfig', () => {
 
   it('rejects a JWT secret shorter than 32 characters', () => {
     expect(() => loadConfig({ ...valid, JWT_SECRET: 'too-short' })).toThrow(/JWT_SECRET/);
+  });
+
+  it('rejects a missing or short webhook secret', () => {
+    expect(() => loadConfig({ ...valid, PAYMENT_WEBHOOK_SECRET: undefined })).toThrow(
+      /PAYMENT_WEBHOOK_SECRET/,
+    );
+    expect(() => loadConfig({ ...valid, PAYMENT_WEBHOOK_SECRET: 'short' })).toThrow(
+      /PAYMENT_WEBHOOK_SECRET/,
+    );
   });
 
   it('rejects a non-Postgres DATABASE_URL', () => {

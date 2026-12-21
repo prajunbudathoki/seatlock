@@ -43,6 +43,13 @@
       "when": 1797592820177,
       "tag": "0005_create_orders_and_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797821789376,
+      "tag": "0006_create_payments_and_bookings",
+      "breakpoints": true
     }
   ]
 }

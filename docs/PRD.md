@@ -155,13 +155,13 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 ### 6.4 Checkout
 
 - FR-13: Checkout converts an `active`, unexpired hold owned by the caller into an order with price snapshots, moves the hold to `payment_pending`, and starts a payment (the payment part arrives in Phase 7). A hold can become at most one order: a second checkout of the same hold gets `409 hold-already-checked-out` with the existing `orderId` (ADR-012).
-- FR-14: Checkout requires an `Idempotency-Key` (§8).
+- FR-14: Checkout requires an `Idempotency-Key` (§8) and a `paymentToken` from the gateway (never card data, NFR-5). The response is the committed order with its payment `initiated`; the outcome arrives by webhook and the client reads it from the order (ADR-013).
 - FR-15: Orders and payments are only readable by their owner (and admins).
 
 ### 6.5 Payments (simulated gateway)
 
 - FR-16: The simulated gateway can be configured to succeed, fail, time out, respond slowly, or send duplicate and out-of-order webhooks.
-- FR-17: Payment results arrive by webhook. Webhooks are authenticated with an HMAC signature and processed **idempotently** (a duplicate event changes nothing).
+- FR-17: Payment results arrive by webhook. Webhooks are authenticated with an HMAC signature over the raw body and a timestamp (5-minute tolerance), and processed **idempotently** (a duplicate event changes nothing). Every outcome, whoever reports it, goes through one guarded state machine (ADR-013).
 - FR-18: **Confirmation rule.** When a payment succeeds, in one transaction, lock the order's seats in ID order. Confirm only if **every** seat is either still held by this hold (`hold_id` matches) **or** effectively available. Then mark the seats `sold`, the hold `converted`, the order `confirmed`, and create bookings.
 - FR-19: If the confirmation rule fails, the order becomes `cancelled`, the payment goes to `refund_pending`, and a (simulated) refund is issued.
 - FR-20: If a payment fails, the order becomes `failed`, the hold becomes `released`, and its seats are available immediately.

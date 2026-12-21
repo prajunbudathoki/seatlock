@@ -68,9 +68,19 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Time precision across boundaries | 🟢 | `heldUntilOfHold` | JS `Date` = ms, `timestamptz` = µs. A round trip through JS made seats expire up to 1 ms early. Keep timestamps inside SQL. Found by writing an invariant, not by a test of the feature. |
 | Price snapshots | 🟡 | `order_items` | Copy what the customer agreed to pay; never recompute a receipt from live data. |
 | Deterministic race reproduction | 🟢 | `checkout that STARTED before expiry` | Random timing found 0 of 40; a deliberate pause found it every time. Use random races to explore, deterministic ones to pin a bug. |
+| Two systems, no shared transaction | 🟡 | ADR-005, ADR-013 | Never hold locks while calling the gateway; commit first, call after, and design for a crash in between (reconciliation). |
+| Idempotency keys as a CLIENT | 🟢 | `submit`, `requestRefund` | Our payment id is the gateway's key: any retry can never charge twice. Same idea as Phase 6, other side of the wire. |
+| Webhook authentication (HMAC over raw body + timestamp) | 🟡 | `webhook-signature.ts` | Sign the exact bytes; constant-time compare; timestamp stops replays; one generic error. Route must come before the JSON parser. |
+| At-most-once event processing | 🟢 | `payment_events`, `applyOutcome` | Dedupe row in the same transaction as the effect. Mutation: without it, guarded transitions still kept state correct. Dedupe = cheap and explicit; guards = safe. |
+| One state machine, many reporters | 🟡 | `applyOutcome` | Webhook, direct answer, reconciliation: all go through one guarded function, so order and repetition don't matter. |
+| Compensating actions in practice | 🟡 | FR-19 path | Can't un-take money inside our transaction: decide (cancel) in the transaction, refund after commit, confirm the refund by webhook. |
+| Backstops reveal their cost | 🟢 | `UNIQUE(event_seat_id)` mutation | Without the seat check, the constraint still prevented a double sale, but as a 500 with money stranded. A backstop is a last line, not the design. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 7a walkthrough: Ann's hold expired; her success webhook and Ben's hold request arrive together. Narrate both orders (who locks the seat first) through `lockSeatsOfOrder` and `claimWithRowLocks`, and say what each customer ends up with, including Ann's money.
+- Phase 7a: why must the webhook route be mounted before `express.json()`? What exactly would break, and would tests notice?
 
 - Phase 6 walkthrough: Ann sends the same checkout twice, 1 ms apart. Narrate both transactions through `claimKey`: which one gets the advisory lock, what the other sees, and what Ann's retry a second later gets. Then: why is it safe that the lock is released at COMMIT?
 - Phase 6: why does removing the hold guard still give one order? What exactly happens to the second transaction, statement by statement, until the unique violation?
@@ -86,6 +96,8 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-21: Phase 7a payments.** Gateway behind an interface, payments submitted after commit with an idempotency key, HMAC webhooks with in-transaction dedupe, FR-18/19/20 through one guarded `applyOutcome`. Mutations showed dedupe vs guards vs the booking constraint each catch something different; removing two of them sold a seat twice.
 
 - **2026-12-18: Phase 6 checkout and idempotency.** Orders with price snapshots, idempotency keys in the same transaction, three-layer protection measured by mutation. Found two real bugs: microseconds lost through JS `Date` (since Phase 4), and a 500 when checkout waited across its hold's expiry.
 

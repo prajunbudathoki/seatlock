@@ -1,18 +1,33 @@
 import type { Server } from 'node:http';
 import { loadConfig } from './config/env.js';
 import { createDatabase } from './db/client.js';
-import { createApp } from './http/app.js';
+import { createAppWithServices } from './http/app.js';
 import { createLogger } from './lib/logger.js';
 import { startExpirySweeper } from './modules/holds/expiry-sweeper.js';
+import { SimulatedGateway, startWebhookDispatcher } from './modules/payments/simulated-gateway.js';
 
 const config = loadConfig();
 const logger = createLogger(config);
 const db = createDatabase(config, logger);
-const app = createApp({ config, logger, db });
+// The only gateway today is the simulation (ADR-013). It delivers its webhooks to this same
+// process over real HTTP, signed, so the whole webhook path runs as it would in production.
+const gateway = new SimulatedGateway();
+const { app, services } = createAppWithServices({ config, logger, db, gateway });
 
 const server: Server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT, env: config.NODE_ENV }, 'SeatLock API listening');
 });
+
+const dispatcher =
+  config.WEBHOOK_DISPATCH_INTERVAL_MS > 0
+    ? startWebhookDispatcher({
+        gateway,
+        url: `http://127.0.0.1:${String(config.PORT)}/v1/webhooks/payments`,
+        secret: config.PAYMENT_WEBHOOK_SECRET,
+        intervalMs: config.WEBHOOK_DISPATCH_INTERVAL_MS,
+        logger,
+      })
+    : undefined;
 
 // Housekeeping only (ADR-004): EXPIRY_SWEEP_INTERVAL_MS=0 turns it off without affecting correctness.
 const sweeper =
@@ -47,7 +62,9 @@ function shutdown(signal: NodeJS.Signals): void {
 
   server.close((serverErr) => {
     // Let a sweep in progress finish before closing the pool it is using.
-    Promise.resolve(sweeper?.stop())
+    // In-flight charge submissions and deliveries finish first: stopping mid-call would leave a
+    // payment 'initiated' for reconciliation to sort out.
+    Promise.all([services.payments.drain(), dispatcher?.stop(), sweeper?.stop()])
       .then(() => db.close())
       .catch((dbErr: unknown) => {
         logger.error({ err: dbErr }, 'error stopping sweeper or closing database pool');

@@ -51,11 +51,18 @@ export async function createHold(
   return res.body.hold.id as string;
 }
 
-export function checkout(app: Express, holdId: string, user: TestUser, key: string = randomUUID()) {
+export function checkout(
+  app: Express,
+  holdId: string,
+  user: TestUser,
+  key: string = randomUUID(),
+  paymentToken = 'sim_ok',
+) {
   return request(app)
     .post(`/v1/holds/${holdId}/checkout`)
     .auth(user.token, bearer)
-    .set('Idempotency-Key', key);
+    .set('Idempotency-Key', key)
+    .send({ paymentToken });
 }
 
 export async function countOrders(db: Database, holdId?: string): Promise<number> {

@@ -2,14 +2,34 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { loadConfig } from '../../src/config/env.js';
 import type { Database } from '../../src/db/client.js';
-import { createApp } from '../../src/http/app.js';
+import { createApp, createAppWithServices } from '../../src/http/app.js';
 import { createLogger } from '../../src/lib/logger.js';
+import type { SeatClaim } from '../../src/modules/holds/claim-seats.js';
+import { SimulatedGateway } from '../../src/modules/payments/simulated-gateway.js';
 
 const silentLogger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
 
 /** The real application, wired to the given database, with logging silenced. */
-export function buildTestApp(db: Database): Express {
-  return createApp({ config: loadConfig(), logger: silentLogger, db });
+export function buildTestApp(db: Database, options: { claimSeats?: SeatClaim } = {}): Express {
+  return createApp({
+    config: loadConfig(),
+    logger: silentLogger,
+    db,
+    gateway: new SimulatedGateway(),
+    ...options,
+  });
+}
+
+/** The app plus its simulated gateway and payments service, for payment tests. */
+export function buildPaymentsTestApp(db: Database) {
+  const gateway = new SimulatedGateway();
+  const { app, services } = createAppWithServices({
+    config: loadConfig(),
+    logger: silentLogger,
+    db,
+    gateway,
+  });
+  return { app, gateway, payments: services.payments };
 }
 
 export { silentLogger };

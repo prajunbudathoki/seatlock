@@ -1,6 +1,6 @@
 # ADR-005: Checkout extends holds; late payments are re-validated or refunded
 
-- Status: Accepted
+- Status: Accepted (implemented by [ADR-013](013-payments-gateway-and-webhooks.md); reconciliation in PR 7b)
 - Date: 2026-12-14
 
 ## Context

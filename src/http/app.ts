@@ -16,6 +16,13 @@ import { healthRouter } from '../modules/health/health.routes.js';
 import { createOrdersRepository } from '../modules/orders/orders.repository.js';
 import { ordersRouter } from '../modules/orders/orders.routes.js';
 import { createOrdersService } from '../modules/orders/orders.service.js';
+import type { PaymentGateway } from '../modules/payments/gateway.js';
+import { createPaymentsRepository } from '../modules/payments/payments.repository.js';
+import {
+  createPaymentsService,
+  type PaymentsService,
+} from '../modules/payments/payments.service.js';
+import { webhooksRouter } from '../modules/payments/webhooks.routes.js';
 import { createUsersRepository } from '../modules/users/users.repository.js';
 import { createVenuesRepository } from '../modules/venues/venues.repository.js';
 import { venuesRouter } from '../modules/venues/venues.routes.js';
@@ -32,6 +39,8 @@ export type AppConfig = Pick<
   | 'MAX_SEATS_PER_HOLD'
   | 'PAYMENT_WINDOW_SECONDS'
   | 'IDEMPOTENCY_KEY_TTL_SECONDS'
+  | 'PAYMENT_WEBHOOK_SECRET'
+  | 'WEBHOOK_TOLERANCE_SECONDS'
 >;
 
 export interface AppDependencies {
@@ -40,18 +49,31 @@ export interface AppDependencies {
   db: Database;
   /** How seats are claimed (ADR-002). Defaults to row locks; tests can swap in alternatives. */
   claimSeats?: SeatClaim;
+  /** The payment gateway (ADR-013). The process entry point and tests supply one. */
+  gateway: PaymentGateway;
+}
+
+export interface AppServices {
+  /** Background charge submissions: `drain()` waits for them (shutdown, tests). */
+  payments: PaymentsService;
 }
 
 /**
  * Builds the Express app from its dependencies but does not start listening.
  * Tests call this directly with a test database, so they exercise the real middleware stack.
  */
-export function createApp({
+export function createApp(deps: AppDependencies): Express {
+  return createAppWithServices(deps).app;
+}
+
+/** createApp, plus the services that outlive a request (background work to wait for). */
+export function createAppWithServices({
   config,
   logger,
   db,
   claimSeats = claimWithRowLocks,
-}: AppDependencies): Express {
+  gateway,
+}: AppDependencies): { app: Express; services: AppServices } {
   // Wire modules together. Each piece receives what it needs; nothing reaches for globals.
   const tokens = createTokenService(config);
   const users = createUsersRepository(db);
@@ -60,10 +82,20 @@ export function createApp({
   const events = createEventsService({ events: createEventsRepository(db), venues });
   const holdsRepository = createHoldsRepository(db);
   const holds = createHoldsService({ db, holds: holdsRepository, claimSeats, config, logger });
+  const paymentsRepository = createPaymentsRepository(db);
+  const payments = createPaymentsService({
+    db,
+    payments: paymentsRepository,
+    holds: holdsRepository,
+    gateway,
+    logger,
+  });
   const orders = createOrdersService({
     db,
     holds: holdsRepository,
     orders: createOrdersRepository(db),
+    payments: paymentsRepository,
+    paymentsService: payments,
     config,
     logger,
   });
@@ -73,6 +105,17 @@ export function createApp({
 
   // Order matters: request ID and logging first, so everything after it can log with the ID.
   app.use(requestLogger(logger));
+  // Webhooks read their own raw body (the signature covers the exact bytes), so they come
+  // before the JSON parser.
+  app.use(
+    '/v1',
+    webhooksRouter({
+      payments,
+      secret: config.PAYMENT_WEBHOOK_SECRET,
+      toleranceSeconds: config.WEBHOOK_TOLERANCE_SECONDS,
+      logger,
+    }),
+  );
   app.use(express.json({ limit: '100kb' }));
 
   // Operational endpoints live outside the versioned API.
@@ -90,5 +133,5 @@ export function createApp({
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  return app;
+  return { app, services: { payments } };
 }
