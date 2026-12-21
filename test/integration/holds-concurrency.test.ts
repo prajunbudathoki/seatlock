@@ -8,15 +8,13 @@
  */
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../src/config/env.js';
 import { findInvariantViolations } from '../../src/db/invariants.js';
-import { createApp } from '../../src/http/app.js';
 import {
   claimWithConditionalUpdate,
   claimWithRowLocks,
   type SeatClaim,
 } from '../../src/modules/holds/claim-seats.js';
-import { registerAndLogin, silentLogger } from '../helpers/app.js';
+import { buildTestApp, registerAndLogin } from '../helpers/app.js';
 import { createTestDatabase, resetDatabase } from '../helpers/database.js';
 import { createPublishedEvent, createVenue } from '../helpers/fixtures.js';
 import { createUsersFast, type TestUser } from '../helpers/users.js';
@@ -38,7 +36,7 @@ afterAll(async () => {
 });
 
 describe.each(strategies)('seat holds under concurrency: %s', (_name, claimSeats) => {
-  const app = createApp({ config: loadConfig(), logger: silentLogger, db, claimSeats });
+  const app = buildTestApp(db, { claimSeats });
   const bearer = { type: 'bearer' } as const;
 
   let eventId: string;

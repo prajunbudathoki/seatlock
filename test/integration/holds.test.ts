@@ -1,14 +1,12 @@
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../src/config/env.js';
 import { findInvariantViolations } from '../../src/db/invariants.js';
-import { createApp } from '../../src/http/app.js';
 import {
   claimWithConditionalUpdate,
   claimWithRowLocks,
   type SeatClaim,
 } from '../../src/modules/holds/claim-seats.js';
-import { registerAndLogin, silentLogger } from '../helpers/app.js';
+import { buildTestApp, registerAndLogin } from '../helpers/app.js';
 import { createTestDatabase, resetDatabase } from '../helpers/database.js';
 import { createEvent, createPublishedEvent, createVenue } from '../helpers/fixtures.js';
 
@@ -28,7 +26,7 @@ const strategies: [string, SeatClaim][] = [
 ];
 
 describe.each(strategies)('holds: %s', (_strategy, claimSeats) => {
-  const app = createApp({ config: loadConfig(), logger: silentLogger, db, claimSeats });
+  const app = buildTestApp(db, { claimSeats });
 
   interface Seat {
     id: string;
