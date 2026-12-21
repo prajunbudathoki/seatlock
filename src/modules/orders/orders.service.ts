@@ -6,6 +6,8 @@ import { AppError } from '../../http/errors.js';
 import { notFound } from '../../http/params.js';
 import type { Logger } from '../../lib/logger.js';
 import type { HoldsRepository } from '../holds/holds.repository.js';
+import type { PaymentsRepository } from '../payments/payments.repository.js';
+import type { PaymentsService } from '../payments/payments.service.js';
 import {
   runInTransaction,
   type IdempotencyContext,
@@ -32,10 +34,12 @@ export function createOrdersService(deps: {
   db: Database;
   holds: HoldsRepository;
   orders: OrdersRepository;
+  payments: PaymentsRepository;
+  paymentsService: PaymentsService;
   config: Pick<Config, 'PAYMENT_WINDOW_SECONDS' | 'IDEMPOTENCY_KEY_TTL_SECONDS'>;
   logger: Logger;
 }) {
-  const { db, holds, orders, config, logger } = deps;
+  const { db, holds, orders, payments, paymentsService, config, logger } = deps;
 
   /** Why this hold cannot be checked out, read fresh (READ COMMITTED: latest committed state). */
   async function notCheckoutable(
@@ -71,10 +75,12 @@ export function createOrdersService(deps: {
     async checkout(
       userId: string,
       holdId: string,
+      paymentToken: string,
       idempotency: IdempotencyContext,
     ): Promise<TransactionResult> {
+      let paymentId: string | undefined;
       try {
-        return await runInTransaction(
+        const result = await runInTransaction(
           db,
           idempotency,
           { logger, keyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS },
@@ -115,13 +121,25 @@ export function createOrdersService(deps: {
             }
 
             const orderId = await orders.insertFromHold(tx, holdId);
+            const totalCents = await orders.totalOf(tx, orderId);
+            // The payment is created with the order (one payment per order, §11 #4) but the
+            // gateway is only called after COMMIT (ADR-005).
+            paymentId = await payments.insert(tx, {
+              orderId,
+              amountCents: totalCents,
+              paymentToken,
+            });
             const order = await orders.find(orderId, { userId, isAdmin: false }, tx);
             if (!order) throw new Error('order vanished inside its own transaction');
 
-            logger.info({ orderId, holdId, totalCents: order.totalCents }, 'checkout');
+            logger.info({ orderId, holdId, paymentId, totalCents }, 'checkout');
             return { status: 201, body: { order }, headers: { Location: `/v1/orders/${orderId}` } };
           },
         );
+        // Committed. A replay must not charge again: only the request that created the payment
+        // submits it. (Even if it did, the gateway idempotency key would stop a second charge.)
+        if (!result.replayed && paymentId) paymentsService.submitInBackground(paymentId);
+        return result;
       } catch (err) {
         // Only reachable if the hold guard above failed: the database refuses a second order.
         if (isUniqueViolation(err, 'orders_hold_id_unique')) {

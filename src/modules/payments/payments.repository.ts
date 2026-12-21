@@ -1,0 +1,192 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { Database, Executor, Transaction } from '../../db/client.js';
+import {
+  holds,
+  orders,
+  paymentEvents,
+  payments,
+  type HoldStatus,
+  type OrderStatus,
+  type PaymentStatus,
+} from '../../db/schema/index.js';
+
+export interface PaymentContext {
+  id: string;
+  status: PaymentStatus;
+  amountCents: number;
+  paymentToken: string;
+  gatewayChargeId: string | null;
+  orderId: string;
+  holdId: string;
+}
+
+export interface LockedSeat {
+  id: string;
+  status: 'available' | 'held' | 'sold';
+  holdId: string | null;
+  /** By this transaction's now(): not sold, and not held by a hold that is still valid. */
+  effectivelyAvailable: boolean;
+}
+
+export function createPaymentsRepository(db: Database) {
+  return {
+    async insert(
+      tx: Transaction,
+      {
+        orderId,
+        amountCents,
+        paymentToken,
+      }: { orderId: string; amountCents: number; paymentToken: string },
+    ): Promise<string> {
+      const [payment] = await tx
+        .insert(payments)
+        .values({ orderId, amountCents, paymentToken })
+        .returning({ id: payments.id });
+      if (!payment) throw new Error('INSERT ... RETURNING returned no row');
+      return payment.id;
+    },
+
+    async find(paymentId: string, exec: Executor = db.orm): Promise<PaymentContext | undefined> {
+      const [payment] = await exec
+        .select({
+          id: payments.id,
+          status: payments.status,
+          amountCents: payments.amountCents,
+          paymentToken: payments.paymentToken,
+          gatewayChargeId: payments.gatewayChargeId,
+          orderId: payments.orderId,
+          holdId: orders.holdId,
+        })
+        .from(payments)
+        .innerJoin(orders, eq(orders.id, payments.orderId))
+        .where(eq(payments.id, paymentId));
+      return payment;
+    },
+
+    /**
+     * Remembers a webhook event, or reports that it was already processed. Runs in the same
+     * transaction as the event's effects: if they roll back, so does this row, and the gateway's
+     * redelivery is processed normally. A concurrent duplicate waits on the primary key until the
+     * first commits, then conflicts.
+     */
+    async recordEvent(
+      tx: Transaction,
+      event: { id: string; paymentId: string; type: string },
+    ): Promise<boolean> {
+      const inserted = await tx
+        .insert(paymentEvents)
+        .values({
+          gatewayEventId: event.id,
+          paymentId: event.paymentId,
+          type: event.type,
+          outcome: 'pending',
+        })
+        .onConflictDoNothing()
+        .returning({ id: paymentEvents.gatewayEventId });
+      return inserted.length > 0;
+    },
+
+    async setEventOutcome(tx: Transaction, eventId: string, outcome: string): Promise<void> {
+      await tx
+        .update(paymentEvents)
+        .set({ outcome })
+        .where(eq(paymentEvents.gatewayEventId, eventId));
+    },
+
+    /**
+     * Locks the order's seats in id order (ADR-011: seats first) and returns their LATEST committed
+     * state, read under the lock: what FR-18's confirmation rule is decided on.
+     */
+    async lockSeatsOfOrder(tx: Transaction, orderId: string): Promise<LockedSeat[]> {
+      const { rows } = await tx.execute<{
+        id: string;
+        status: LockedSeat['status'];
+        hold_id: string | null;
+        effectively_available: boolean;
+      }>(sql`
+        SELECT s.id, s.status, s.hold_id,
+               (s.status = 'available' OR (s.status = 'held' AND s.held_until <= now()))
+                 AS effectively_available
+          FROM event_seats s
+         WHERE s.id IN (SELECT event_seat_id FROM order_items WHERE order_id = ${orderId})
+         ORDER BY s.id
+           FOR UPDATE OF s`);
+      return rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        holdId: r.hold_id,
+        effectivelyAvailable: r.effectively_available,
+      }));
+    },
+
+    async countItems(tx: Transaction, orderId: string): Promise<number> {
+      const { rows } = await tx.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM order_items WHERE order_id = ${orderId}`,
+      );
+      return rows[0]?.n ?? 0;
+    },
+
+    // Guarded transitions: each changes a row only if it is still in a state it may leave, and
+    // reports whether it did. A webhook that arrives late or twice therefore changes nothing.
+
+    async transitionHold(tx: Transaction, holdId: string, from: HoldStatus, to: HoldStatus) {
+      const changed = await tx
+        .update(holds)
+        .set({ status: to })
+        .where(and(eq(holds.id, holdId), eq(holds.status, from)))
+        .returning({ id: holds.id });
+      return changed.length > 0;
+    },
+
+    async transitionOrder(tx: Transaction, orderId: string, from: OrderStatus, to: OrderStatus) {
+      const changed = await tx
+        .update(orders)
+        .set({ status: to })
+        .where(and(eq(orders.id, orderId), eq(orders.status, from)))
+        .returning({ id: orders.id });
+      return changed.length > 0;
+    },
+
+    async transitionPayment(
+      tx: Transaction,
+      paymentId: string,
+      from: PaymentStatus[],
+      to: PaymentStatus,
+      gatewayChargeId?: string,
+    ) {
+      const changed = await tx
+        .update(payments)
+        .set({ status: to, ...(gatewayChargeId ? { gatewayChargeId } : {}) })
+        .where(and(eq(payments.id, paymentId), inArray(payments.status, from)))
+        .returning({ id: payments.id });
+      return changed.length > 0;
+    },
+
+    /** Records the gateway's charge id the first time we learn it. */
+    async setChargeId(paymentId: string, chargeId: string): Promise<void> {
+      await db.orm
+        .update(payments)
+        .set({ gatewayChargeId: chargeId })
+        .where(and(eq(payments.id, paymentId), sql`${payments.gatewayChargeId} IS NULL`));
+    },
+
+    /** The order's seats become sold, and each gets a booking: the final record of ownership. */
+    async sellSeats(tx: Transaction, orderId: string): Promise<number> {
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        WITH sold AS (
+          UPDATE event_seats s SET status = 'sold', hold_id = NULL, held_until = NULL
+            FROM order_items i
+           WHERE i.order_id = ${orderId} AND s.id = i.event_seat_id
+          RETURNING s.id, s.event_id
+        )
+        INSERT INTO bookings (order_id, event_seat_id, user_id, event_id)
+        SELECT ${orderId}, sold.id, o.user_id, sold.event_id
+          FROM sold CROSS JOIN orders o
+         WHERE o.id = ${orderId}
+        RETURNING id`);
+      return rows.length;
+    },
+  };
+}
+
+export type PaymentsRepository = ReturnType<typeof createPaymentsRepository>;

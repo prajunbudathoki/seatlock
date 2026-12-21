@@ -1,6 +1,14 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Database, Executor, Transaction } from '../../db/client.js';
-import { eventSeats, holds, orderItems, orders, type OrderStatus } from '../../db/schema/index.js';
+import {
+  eventSeats,
+  holds,
+  orderItems,
+  orders,
+  payments,
+  type OrderStatus,
+  type PaymentStatus,
+} from '../../db/schema/index.js';
 
 export interface OrderDetail {
   id: string;
@@ -12,6 +20,8 @@ export interface OrderDetail {
   /** While the order awaits payment: when the payment window (and the seats' hold) ends. */
   paymentDueBy: Date | null;
   createdAt: Date;
+  /** The order's payment (PRD §5.5). The client polls this order to learn the outcome. */
+  payment: { id: string; status: PaymentStatus } | null;
   items: {
     eventSeatId: string;
     section: string;
@@ -22,7 +32,7 @@ export interface OrderDetail {
   }[];
 }
 
-export type OrderSummary = Omit<OrderDetail, 'items'> & { seatCount: number };
+export type OrderSummary = Omit<OrderDetail, 'items' | 'payment'> & { seatCount: number };
 
 const orderColumns = {
   id: orders.id,
@@ -70,6 +80,15 @@ export function createOrdersRepository(db: Database) {
       return orderId;
     },
 
+    async totalOf(tx: Transaction, orderId: string): Promise<number> {
+      const [order] = await tx
+        .select({ totalCents: orders.totalCents })
+        .from(orders)
+        .where(eq(orders.id, orderId));
+      if (!order) throw new Error(`order ${orderId} not found`);
+      return order.totalCents;
+    },
+
     async findIdByHold(holdId: string, exec: Executor = db.orm): Promise<string | undefined> {
       const [order] = await exec
         .select({ id: orders.id })
@@ -85,9 +104,10 @@ export function createOrdersRepository(db: Database) {
       exec: Executor = db.orm,
     ): Promise<OrderDetail | undefined> {
       const [order] = await exec
-        .select(orderColumns)
+        .select({ ...orderColumns, paymentId: payments.id, paymentStatus: payments.status })
         .from(orders)
         .innerJoin(holds, eq(holds.id, orders.holdId))
+        .leftJoin(payments, eq(payments.orderId, orders.id))
         .where(
           reader.isAdmin
             ? eq(orders.id, orderId)
@@ -109,7 +129,13 @@ export function createOrdersRepository(db: Database) {
         .where(eq(orderItems.orderId, orderId))
         .orderBy(asc(eventSeats.position));
 
-      return { ...order, currency: 'USD', items };
+      const { paymentId, paymentStatus, ...rest } = order;
+      return {
+        ...rest,
+        currency: 'USD',
+        payment: paymentId && paymentStatus ? { id: paymentId, status: paymentStatus } : null,
+        items,
+      };
     },
 
     /** The caller's orders, newest first. Capped; pagination comes when someone needs it. */
