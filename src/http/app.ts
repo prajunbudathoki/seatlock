@@ -15,6 +15,7 @@ import { createTokenService } from '../modules/auth/tokens.js';
 import { createEventsRepository } from '../modules/events/events.repository.js';
 import { eventsRouter } from '../modules/events/events.routes.js';
 import { createEventsService } from '../modules/events/events.service.js';
+import { createSeatMapCache } from '../modules/events/seat-map-cache.js';
 import { claimWithRowLocks, type SeatClaim } from '../modules/holds/claim-seats.js';
 import { createHoldsRepository } from '../modules/holds/holds.repository.js';
 import { holdsRouter } from '../modules/holds/holds.routes.js';
@@ -52,6 +53,7 @@ export type AppConfig = Pick<
   | 'RECONCILE_AFTER_SECONDS'
   | 'RECONCILE_MAX_BACKOFF_SECONDS'
   | 'RECONCILE_BATCH_SIZE'
+  | 'SEAT_MAP_CACHE_MS'
 >;
 
 export interface AppDependencies {
@@ -95,7 +97,16 @@ export function createAppWithServices({
   const users = createUsersRepository(db);
   const auth = createAuthService({ users, tokens });
   const venues = createVenuesRepository(db);
-  const events = createEventsService({ events: createEventsRepository(db), venues });
+  const events = createEventsService({
+    events: createEventsRepository(db),
+    venues,
+    seatMapCache: createSeatMapCache({
+      ttlMs: config.SEAT_MAP_CACHE_MS,
+      onResult: (result) => {
+        metrics.seatMapCache.inc({ result });
+      },
+    }),
+  });
   const holdsRepository = createHoldsRepository(db);
   const holds = createHoldsService({
     db,

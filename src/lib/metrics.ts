@@ -74,6 +74,13 @@ export function createMetrics() {
       registers,
     }),
 
+    seatMapCache: new Counter({
+      name: 'seatlock_seat_map_cache_total',
+      help: 'Seat-map cache lookups: hit, miss (this request rebuilt it), shared (waited for a rebuild)',
+      labelNames: ['result'] as const,
+      registers,
+    }),
+
     reconcileActions: new Counter({
       name: 'seatlock_reconcile_actions_total',
       help: 'What the reconciler did per payment (ADR-014)',

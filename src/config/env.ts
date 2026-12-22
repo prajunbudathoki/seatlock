@@ -52,6 +52,12 @@ const envSchema = z.object({
   EXPIRY_SWEEP_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(500),
 
   /**
+   * How long a seat-map response may be reused (ms), per event, per API instance (FR-5, ADR-015).
+   * 0 disables the cache. Seats are never double-booked either way: holds decide under row locks.
+   */
+  SEAT_MAP_CACHE_MS: z.coerce.number().int().min(0).max(60_000).default(1000),
+
+  /**
    * Prometheus metrics (NFR-9) on their own port, never the public one. 0 disables. The host
    * defaults to loopback; in Docker it is 0.0.0.0 on the internal network, and the port is not
    * published to the host.

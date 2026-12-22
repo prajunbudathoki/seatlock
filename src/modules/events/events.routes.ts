@@ -52,7 +52,7 @@ export function eventsRouter(deps: { tokens: TokenService; events: EventsService
 
   router.get('/events/:id/seats', optionalAuthenticate(deps.tokens), async (req, res) => {
     const eventId = parseIdParam(req.params.id, 'Event');
-    res.json({ eventId, seats: await deps.events.seatMap(eventId, req.auth?.userId) });
+    res.type('application/json').send(await deps.events.seatMapBody(eventId, req.auth?.userId));
   });
 
   return router;
