@@ -5,6 +5,7 @@ import { withTransactionRetry } from '../../db/retry.js';
 import { AppError } from '../../http/errors.js';
 import { notFound } from '../../http/params.js';
 import type { Logger } from '../../lib/logger.js';
+import { createMetrics, type Metrics } from '../../lib/metrics.js';
 import {
   runInTransaction,
   type IdempotencyContext,
@@ -34,14 +35,25 @@ function rejectionFor(outcome: Exclude<ClaimOutcome, { kind: 'claimed' }>): AppE
   });
 }
 
+/** The `outcome` label of a failed hold request: why it did not get its seats. */
+function holdFailureOutcome(err: unknown): string {
+  if (isUniqueViolation(err, 'holds_one_open_per_user_event')) return 'active_hold_exists';
+  if (!(err instanceof AppError)) return 'error';
+  if (err.type === '/problems/seats-unavailable') return 'conflict';
+  if (err.type === '/problems/lock-timeout') return 'lock_timeout';
+  return err.status >= 500 ? 'error' : 'rejected';
+}
+
 export function createHoldsService(deps: {
   db: Database;
   holds: HoldsRepository;
   claimSeats: SeatClaim;
   config: Pick<Config, 'HOLD_TTL_SECONDS' | 'IDEMPOTENCY_KEY_TTL_SECONDS'>;
   logger: Logger;
+  metrics?: Metrics;
 }) {
   const { db, holds, claimSeats, config, logger } = deps;
+  const metrics = deps.metrics ?? createMetrics();
 
   return {
     /**
@@ -58,10 +70,10 @@ export function createHoldsService(deps: {
       idempotency?: IdempotencyContext,
     ): Promise<TransactionResult> {
       try {
-        return await runInTransaction(
+        const result = await runInTransaction(
           db,
           idempotency,
-          { logger, keyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS },
+          { logger, keyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS, metrics },
           async (tx) => {
             const event = await holds.eventBookability(tx, eventId);
             if (!event) throw notFound('Event');
@@ -74,11 +86,15 @@ export function createHoldsService(deps: {
             await holds.expireOwnStaleHolds(tx, userId, eventId);
             const created = await holds.insertHold(tx, userId, eventId, config.HOLD_TTL_SECONDS);
 
+            // Includes time spent waiting for other transactions' row locks: under contention
+            // this is where a ticket drop's latency goes.
+            const endClaim = metrics.seatClaimDuration.startTimer();
             const outcome = await claimSeats(tx, {
               eventId,
               seatIds,
               holdId: created.id,
             });
+            endClaim({ outcome: outcome.kind });
             if (outcome.kind !== 'claimed') throw rejectionFor(outcome);
 
             await holds.insertHoldSeats(tx, created.id, eventId, seatIds);
@@ -93,7 +109,10 @@ export function createHoldsService(deps: {
             };
           },
         );
+        metrics.holdAttempts.inc({ outcome: result.replayed ? 'replayed' : 'held' });
+        return result;
       } catch (err) {
+        metrics.holdAttempts.inc({ outcome: holdFailureOutcome(err) });
         if (isUniqueViolation(err, 'holds_one_open_per_user_event')) {
           // FR-8. Tell the client which hold they already have, so a retried request can recover.
           const existing = await holds.findOpenHoldId(userId, eventId);

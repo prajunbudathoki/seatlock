@@ -21,6 +21,7 @@ src/
   config/env.ts          Environment variables, validated with Zod at startup
   lib/logger.ts          pino logger (JSON in production, pretty in development)
   lib/periodic.ts        startPeriodic: one loop for every background job (no overlap, errors logged, stop() waits)
+  lib/metrics.ts         Prometheus metrics (one registry per app), HTTP metrics middleware, /metrics server
   db/
     client.ts            pg connection pool + Drizzle instance; Transaction type
     errors.ts            Recognise Postgres errors (unique 23505, deadlock 40P01, serialization 40001, lock timeout 55P03)
@@ -64,10 +65,11 @@ Each is a factory (`createXService(deps)`) that receives its dependencies; `crea
 ### Request lifecycle
 
 1. **Request logger** (`pino-http`): assigns a request ID (reusing a safe `X-Request-Id` from the caller), returns it in the response header, and gives the request a child logger `req.log` that stamps the ID on every log line.
-2. **JSON body parser**: 100 kb limit. Malformed JSON becomes a `400 /problems/malformed-json`.
-3. **Routes**: `/health` (unversioned, operational) and `/v1/*` (the API).
-4. **404 handler**: unmatched routes become an `AppError(404)`.
-5. **Error handler**: the *only* place errors become responses. `AppError` is shown to the client; `ZodError` becomes a 400 with per-field errors; anything else is treated as a bug, logged with its stack, and returned as a generic 500 with no internal details. Every error response includes `requestId`.
+2. **HTTP metrics**: one latency observation per request, labelled with the route *template* (`/v1/holds/:id`), never the real path. `recordRouteBase` (mounted at `/v1`) remembers the mount prefix, because Express resets `req.baseUrl` when an error leaves a router.
+3. **JSON body parser**: 100 kb limit. Malformed JSON becomes a `400 /problems/malformed-json`.
+4. **Routes**: `/health` (unversioned, operational) and `/v1/*` (the API).
+5. **404 handler**: unmatched routes become an `AppError(404)`.
+6. **Error handler**: the *only* place errors become responses. `AppError` is shown to the client; `ZodError` becomes a 400 with per-field errors; anything else is treated as a bug, logged with its stack, and returned as a generic 500 with no internal details. Every error response includes `requestId`.
 
 Express 5 forwards errors thrown in `async` handlers to the error handler automatically.
 
@@ -225,13 +227,25 @@ reconciler, every RECONCILE_INTERVAL_MS:
 
 **Simulated gateway** (`simulated-gateway.ts`): `PaymentGateway` implementation, behaviour by token (`sim_ok`, `sim_decline`, `sim_timeout`, `sim_timeout_decline`, `sim_no_webhook`). It is idempotent by key, answers `getCharge`, and has test switches for faults (`dropRequests`, `arrivalDelayMs`, `failRefunds`) and counters (`calls`, `capturedPaymentIds`). In `server.ts` a dispatcher delivers its outbox over real HTTP, signed, to this process; tests drain the outbox themselves. `createAppWithServices` exposes `payments.drain()` so shutdown and tests can wait for background submissions.
 
+### Observability and load testing (Phase 8)
+
+**Metrics** (`src/lib/metrics.ts`, NFR-9):
+- **Registry:** each app gets its own (`createMetrics()`, passed in like any other dependency). Tests read their own counts without interference.
+- **Where they are recorded:** in the services, not the routes. Hold outcomes and seat-claim time (row-lock waits included) in `holds.service.ts`. Payment outcomes, refunds, unanswered charges and reconciler actions in `payments.service.ts`. Transaction retries and lock timeouts in `runInTransaction`, through a generic `onRetry` callback on `withTransactionRetry`.
+- **Gauges read at scrape time:** pool connections (total, idle, waiting), unresolved payments, and the highest reconcile attempt count.
+- **Where they are served:** a separate port (`METRICS_PORT`, default 9464, host `METRICS_HOST`, default loopback). In Docker it binds `0.0.0.0` but is not published, so only Prometheus on the compose network can reach it.
+
+**Local observability:** `docker compose --profile observability up` adds Prometheus (scraping every 5 s) and Grafana, with a pre-built dashboard (`docker/grafana/dashboards/seatlock.json`). Both are bound to 127.0.0.1.
+
+**Load tests:** k6 scenarios in `load/`, run against the compose stack on a separate `seatlock_load` database, with `pg_stat_statements` enabled in the `db` service. See [docs/performance](../performance/README.md) and the [baseline report](../performance/baseline.md).
+
 ### Health check
 
 `GET /health` runs `SELECT 1`. It returns 200 when the database answers and 503 when it does not, so Docker or a load balancer stops routing traffic to an instance that cannot serve it.
 
 ### Graceful shutdown
 
-On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, wait for background work in progress (payment submissions, a sweep, a dispatcher or reconciler run), close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
+On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests finish, close the metrics server, wait for background work in progress (payment submissions, a sweep, a dispatcher or reconciler run), close the pool, exit. A timer forces exit after `SHUTDOWN_TIMEOUT_MS`. This matters from Phase 4 on: killing a process mid-reservation must not be the normal way to stop it.
 
 ## Testing strategy
 
@@ -247,6 +261,7 @@ On `SIGTERM` or `SIGINT`: stop accepting connections, let in-flight requests fin
 | Docker stack | `seatlock` in the `db` container | `docker compose up --build` |
 | Local dev | `seatlock` on `localhost:5434` | `.env` + `npm run dev` |
 | Tests | `seatlock_test` on `localhost:5434` | `.env.test` + `npm test` |
+| Load tests | `seatlock_load` (wiped by `load/seed.ts`) | `SEATLOCK_DB=seatlock_load docker compose up`, then `load/run.sh` |
 | CI | `seatlock_test` in a GitHub Actions service container (port 5434) | `.github/workflows/ci.yml` |
 
 CI runs two jobs: (1) lint, format check, typecheck, build, and tests; (2) a Docker Compose smoke test that boots the full stack from scratch and waits for `/health`.

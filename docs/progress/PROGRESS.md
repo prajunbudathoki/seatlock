@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
-**Current phase: Phase 7 (Payments). PR 7a merged (PR #7, CI green). PR 7b (uncertainty: timeouts, reconciliation) built on `feat/reconciliation`, awaiting PR and CI.** Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 8 (Observability and load). PR 8a (metrics, k6 scenarios, baseline report) built on `feat/observability`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -15,8 +15,8 @@ Last updated: 2026-12-21
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
-| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | 🔄 7b built, awaiting merge |
-| 8. Observability and load | Metrics, k6, performance report | ⬜ |
+| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
+| 8. Observability and load | Metrics, k6, performance report | 🔄 8a built, awaiting merge |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
 ## Phase details and exit criteria
@@ -83,7 +83,7 @@ Last updated: 2026-12-21
 - [x] Invariants: held seat expires with its hold; pending orders and payment_pending holds pair up; order items = hold seats, total = sum
 - **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ✅ CI green on PR #6 and `master` (164/164; race outcomes on CI matched local: same-key 20 created + 380 in-progress, checkout vs release 9/11, expiry race 16/24).
 
-### Phase 7: Payments
+### Phase 7: Payments ✅
 **PR 7a: payments and confirmation** ✅
 - [x] `0006_create_payments_and_bookings`: `payments` (one per order), `payment_events` (webhook dedupe), `bookings` (`UNIQUE(event_seat_id)`, must be order items)
 - [x] `PaymentGateway` interface; simulated gateway (`sim_ok`, `sim_decline`) with an outbox and an HTTP dispatcher (dev/Docker)
@@ -94,7 +94,7 @@ Last updated: 2026-12-21
 - [x] ADR-013
 - **7a exit:** ✅ PRD §11 #5 (decline never confirms; seats free at once). ✅ §11 #7 (same webhook ×5 sequential and concurrent: one change). ✅ Late success honored when seats are free; refunded when not. ✅ Late success vs grabber, 20 runs ×3: exactly one owner every run, both outcomes seen. ✅ Real server: success confirmed via HTTP webhook, decline failed at once. **Mutation-tested:** no dedupe → still correct (guards), wrong reporting; no seat check → confirmed over another's valid hold, and a 500 on the next payment; no seat check + no `UNIQUE` → a seat sold twice. 181/181 tests passing locally. ✅ CI green on PR #7 and `master` (181/181; late payment vs grabber on CI: Ann 6 / Ben 14, one owner every run).
 
-**PR 7b: uncertainty** 🔄 (built, awaiting merge)
+**PR 7b: uncertainty** ✅
 - [x] `0007_payment_reconciliation_lease`: `next_reconcile_at`, `reconcile_attempts`, partial index `payments_reconcile_due_idx`
 - [x] Gateway timeouts (`GATEWAY_TIMEOUT_MS`) → `unknown`, never `failed`; `getCharge` on the gateway interface
 - [x] Simulated gateway: `sim_timeout`, `sim_timeout_decline`, `sim_no_webhook`; fault switches (`dropRequests`, `arrivalDelayMs`, `failRefunds`); call counters and `capturedPaymentIds` for a ledger check
@@ -102,12 +102,27 @@ Last updated: 2026-12-21
 - [x] `startPeriodic` (`src/lib/periodic.ts`) shared by the sweeper, the dispatcher and the reconciler; graceful shutdown waits for all of them
 - [x] ADR-014
 - **Exit:** ✅ PRD §11 #6: timeout, lost webhook, crash after commit, outage during checkout, outage during reconciliation, and failed refund scenarios all end `confirmed`, `failed`, or `cancelled` + `refunded`. ✅ 20-buyer mixed scenario (dropped/duplicated/shuffled webhooks, expiries, grabbers): 0 unresolved, no `pending_payment` orders, gateway captures = our succeeded payments, invariants hold. ✅ Reconciler vs webhook, 10 runs: confirmed once each. ✅ Two reconcilers at once: no duplicated work (10 `getCharge` calls for 10 payments). ✅ Real server: a `sim_no_webhook` order was confirmed by the reconciler alone. **Mutation-tested:** a timeout recorded as `failed` → 9/16 tests fail, and with a lost webhook the gateway kept money for a failed order with nothing left to notice; resubmit with a new key → double charge; no lease → 19 `getCharge` calls instead of 10, final state still correct. 197/197 tests passing locally.
-- **Phase 7 exit:** pending CI on PR 7b.
+- **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
 ### Phase 8: Observability and load
-- [ ] Metrics endpoint plus a dashboard; k6 ticket-drop scenario
-- [ ] Performance report on stated hardware; one bottleneck fixed, with before and after numbers
-- **Exit:** a measured report exists; ADR-008's Redis revisit conditions have been evaluated.
+**PR 8a: instruments and baseline** 🔄 (built, awaiting merge)
+- [x] Prometheus metrics (`prom-client`, one registry per app): HTTP latency by route template, hold outcomes, seat-claim time, retries, lock timeouts, payment outcomes, reconciler actions; scrape-time gauges for the pool and unresolved payments; served on a separate internal port
+- [x] `pg_stat_statements` in the compose `db`; separate `seatlock_load` database
+- [x] Opt-in Prometheus + Grafana (`--profile observability`) with a provisioned 10-panel dashboard
+- [x] k6 (pinned image) scenarios: `seat-map`, `ticket-drop`, `funnel`; arrival-rate executors, excluded warm-up, seed script with pre-minted tokens, invariant check and query stats after every run
+- [x] Baseline report: `docs/performance/baseline.md`, raw results committed
+- **8a exit:** ✅ The report exists, with p50/p95/p99, throughput, dropped iterations and the machine stated (PRD §11 #8).
+  - ✅ NFR-3 holds at PEAK=100 (3 of 3 runs) and fails at 200.
+  - ✅ NFR-4 holds at 20 reads/s (3 of 3), is unreliable at 30 (1 of 3), and fails beyond.
+  - ✅ Invariants held after every run, with 0 deadlocks.
+  - ✅ First look at ADR-008: the idempotency and rate-limit conditions are not met. The seat-map condition is met, but the cost is in Node, not Postgres.
+  - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
+  - 204/204 tests passing locally.
+
+**PR 8b: one bottleneck fixed, and the Redis decision** ⬜
+- [ ] Pick from the baseline candidates (seat-map serialisation is the leading one), measure before and after with the same scenarios
+- [ ] ADR-015: ADR-008's conditions evaluated with numbers
+- **Exit:** a measured before/after for one fix; ADR-008's Redis revisit conditions have been evaluated.
 
 ### Phase 9: Showcase
 - [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
@@ -117,7 +132,10 @@ Last updated: 2026-12-21
 
 - JWTs cannot be revoked before expiry (ADR-007).
 - A payment stuck in `unknown` blocks that user from a new hold on that event until reconciliation (PRD FR-8).
-- Performance targets in the PRD are provisional and unmeasured.
+- Performance numbers are from one laptop shared by the load generator, API and database (`docs/performance/baseline.md`). Comparable across changes, not a production capacity claim.
+- The seat map caps at about 20–30 reads/s on that laptop (NFR-4); under overload, requests queue for the 10 pooled connections. PR 8b addresses one of these.
+- Order polling has no back-off hint; under overload, polls multiply (baseline funnel at 40/s).
+- The simulated gateway delivers webhooks one at a time; a real gateway would deliver in parallel.
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
 - Test files run sequentially (shared database). The full suite takes about 2 minutes locally (127 s for 197 tests). The reconciliation file accounts for about 15 s of that; the rest has not been profiled. Look at it before it slows CI further.

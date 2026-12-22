@@ -1,0 +1,7 @@
+# Scrapes the API's metrics port on the compose network (local observability profile).
+global:
+  scrape_interval: 5s # short, so a 1-2 minute load test still shows a shape
+scrape_configs:
+  - job_name: seatlock-api
+    static_configs:
+      - targets: ['api:9464']

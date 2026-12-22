@@ -1,0 +1,125 @@
+{
+  "label": "baseline-ticket-drop-100-run2",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 1156
+      },
+      {
+        "status": "held",
+        "n": 3844
+      }
+    ],
+    "holds": [
+      {
+        "status": "active",
+        "n": 1825
+      }
+    ],
+    "orders": [],
+    "payments": [],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 11976,
+      "total_ms": 5010.7,
+      "mean_ms": 0.418,
+      "pct": 43.7,
+      "rows": 0,
+      "query": "update \"holds\" set \"status\" = $1, \"updated_at\" = now() where (\"holds\".\"user_id\" = $2 and \"holds\".\"event_id\" = $3 and \"holds\".\"status\" = $4 and \"holds\".\"expires_"
+    },
+    {
+      "calls": 11976,
+      "total_ms": 2814.9,
+      "mean_ms": 0.235,
+      "pct": 24.5,
+      "rows": 11976,
+      "query": "insert into \"holds\" (\"id\", \"user_id\", \"event_id\", \"status\", \"expires_at\", \"created_at\", \"updated_at\") values (default, $1, $2, default, now() + make_interval(se"
+    },
+    {
+      "calls": 151,
+      "total_ms": 776.6,
+      "mean_ms": 5.143,
+      "pct": 6.8,
+      "rows": 755000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 9280,
+      "total_ms": 702,
+      "mean_ms": 0.076,
+      "pct": 6.1,
+      "rows": 28209,
+      "query": "select \"id\", (CASE WHEN \"status\" = $1 AND \"held_until\" <= now() THEN $2::seat_status ELSE \"status\" END) from \"event_seats\" where (\"event_seats\".\"event_id\" = $3 "
+    },
+    {
+      "calls": 1102,
+      "total_ms": 482.2,
+      "mean_ms": 0.438,
+      "pct": 4.2,
+      "rows": 3121,
+      "query": "update \"event_seats\" set \"status\" = $1, \"hold_id\" = $2, \"held_until\" = (SELECT expires_at FROM holds WHERE id = $3) where (\"event_seats\".\"event_id\" = $4 and \"ev"
+    },
+    {
+      "calls": 11976,
+      "total_ms": 220.4,
+      "mean_ms": 0.018,
+      "pct": 1.9,
+      "rows": 11976,
+      "query": "select \"starts_at\" <= now() from \"events\" where (\"events\".\"id\" = $1 and \"events\".\"status\" = $2)"
+    },
+    {
+      "calls": 723,
+      "total_ms": 202.6,
+      "mean_ms": 0.28,
+      "pct": 1.8,
+      "rows": 723,
+      "query": "update \"event_seats\" set \"status\" = $1, \"hold_id\" = $2, \"held_until\" = (SELECT expires_at FROM holds WHERE id = $3) where (\"event_seats\".\"event_id\" = $4 and \"ev"
+    },
+    {
+      "calls": 1825,
+      "total_ms": 188.9,
+      "mean_ms": 0.104,
+      "pct": 1.6,
+      "rows": 3844,
+      "query": "select \"event_seats\".\"id\", \"event_seats\".\"section\", \"event_seats\".\"row\", \"event_seats\".\"number\", \"event_seats\".\"price_tier_id\", \"price_tiers\".\"price_cents\" from"
+    },
+    {
+      "calls": 2696,
+      "total_ms": 160.6,
+      "mean_ms": 0.06,
+      "pct": 1.4,
+      "rows": 2696,
+      "query": "select \"id\", (CASE WHEN \"status\" = $3 AND \"held_until\" <= now() THEN $4::seat_status ELSE \"status\" END) from \"event_seats\" where (\"event_seats\".\"event_id\" = $1 "
+    },
+    {
+      "calls": 723,
+      "total_ms": 139,
+      "mean_ms": 0.192,
+      "pct": 1.2,
+      "rows": 723,
+      "query": "insert into \"hold_seats\" (\"hold_id\", \"event_seat_id\", \"event_id\") values ($1, $2, $3)"
+    },
+    {
+      "calls": 462,
+      "total_ms": 137.8,
+      "mean_ms": 0.298,
+      "pct": 1.2,
+      "rows": 924,
+      "query": "insert into \"hold_seats\" (\"hold_id\", \"event_seat_id\", \"event_id\") values ($1, $2, $3), ($4, $5, $6)"
+    },
+    {
+      "calls": 151,
+      "total_ms": 135.5,
+      "mean_ms": 0.897,
+      "pct": 1.2,
+      "rows": 151,
+      "query": "select (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END), count(*)::int from \"event_seats\" where \"event_seats\".\"event_i"
+    }
+  ]
+}

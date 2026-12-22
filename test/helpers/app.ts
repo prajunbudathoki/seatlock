@@ -35,7 +35,7 @@ export function buildPaymentsTestApp(
     db,
     gateway,
   });
-  return { app, gateway, payments: services.payments };
+  return { app, gateway, payments: services.payments, metrics: services.metrics };
 }
 
 export { silentLogger };

@@ -5,6 +5,7 @@ import { isUniqueViolation } from '../../db/errors.js';
 import { AppError } from '../../http/errors.js';
 import { notFound } from '../../http/params.js';
 import type { Logger } from '../../lib/logger.js';
+import type { Metrics } from '../../lib/metrics.js';
 import type { HoldsRepository } from '../holds/holds.repository.js';
 import type { PaymentsRepository } from '../payments/payments.repository.js';
 import type { PaymentsService } from '../payments/payments.service.js';
@@ -38,8 +39,9 @@ export function createOrdersService(deps: {
   paymentsService: PaymentsService;
   config: Pick<Config, 'PAYMENT_WINDOW_SECONDS' | 'IDEMPOTENCY_KEY_TTL_SECONDS'>;
   logger: Logger;
+  metrics?: Metrics;
 }) {
-  const { db, holds, orders, payments, paymentsService, config, logger } = deps;
+  const { db, holds, orders, payments, paymentsService, config, logger, metrics } = deps;
 
   /** Why this hold cannot be checked out, read fresh (READ COMMITTED: latest committed state). */
   async function notCheckoutable(
@@ -83,7 +85,7 @@ export function createOrdersService(deps: {
         const result = await runInTransaction(
           db,
           idempotency,
-          { logger, keyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS },
+          { logger, keyTtlSeconds: config.IDEMPOTENCY_KEY_TTL_SECONDS, metrics },
           async (tx) => {
             // A cheap unlocked read first, so another user's hold (404) or an obviously finished
             // one (409) never takes locks.

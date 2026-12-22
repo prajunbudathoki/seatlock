@@ -253,7 +253,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 ### Observability
 
 - NFR-8: Structured JSON logs with request IDs. Every state transition of holds, orders, and payments is logged.
-- NFR-9: Metrics for request latency, hold outcomes (won / conflict), lock waits, and payment outcomes (Phase 8).
+- NFR-9: Metrics for request latency, hold outcomes (won / conflict), lock waits, and payment outcomes (Phase 8). Implemented in `src/lib/metrics.ts`. Lock waits are approximated by seat-claim duration and lock-timeout and retry counters; Postgres does not report per-query lock waits cheaply.
 
 ### Maintainability
 
@@ -270,7 +270,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 | 5 | Failed payments never confirm bookings | Gateway failure mode tests. |
 | 6 | Late or unknown payments end consistently | Payment-after-expiry and timeout tests end in `confirmed`, or in `cancelled` + `refunded`. Nothing is stuck. Proven in `reconciliation.test.ts`: timeouts, lost webhooks, crashes after commit, outages, and failed refunds all settle. A 20-buyer mixed scenario ends with 0 unresolved payments, and the gateway's captured charges equal our `succeeded` payments (no money kept without a booking or a refund, NFR-2). |
 | 7 | Duplicate webhooks are harmless | The same webhook delivered 5 times gives one state change. |
-| 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. |
+| 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. Baseline: `docs/performance/baseline.md`. On a 4-core laptop shared with the load generator, NFR-3 holds at a 100 customers/s ticket drop (3 of 3 runs) and NFR-4 holds at 20 seat-map reads/s (3 of 3); both fail at higher rates. |
 | 9 | Reproducible environment | `docker compose up` from a fresh clone. CI runs the full suite on every push. |
 
 ## 12. Out of scope (MVP)

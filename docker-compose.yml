@@ -1,11 +1,17 @@
 # Local environment.
 #   Full stack:                docker compose up --build
 #   Database only (for npm run dev / npm test):  docker compose up -d db
+#   With Prometheus + Grafana: docker compose --profile observability up --build
+#                              (Grafana on http://localhost:3001, Prometheus on :9090)
+#   Load tests:                see docs/performance/README.md (profile "load", SEATLOCK_DB=seatlock_load)
 name: seatlock
 
 services:
   db:
     image: postgres:18-alpine
+    # pg_stat_statements: per-query timing for the performance report (Phase 8). It must be loaded
+    # at server start; the extension itself is created by load/seed.ts in the load database.
+    command: ['postgres', '-c', 'shared_preload_libraries=pg_stat_statements']
     environment:
       POSTGRES_USER: seatlock
       POSTGRES_PASSWORD: seatlock
@@ -28,7 +34,7 @@ services:
     build: .
     command: ['node', 'dist/db/migrate.js']
     environment:
-      DATABASE_URL: postgres://seatlock:seatlock@db:5432/seatlock
+      DATABASE_URL: postgres://seatlock:seatlock@db:5432/${SEATLOCK_DB:-seatlock}
     depends_on:
       db:
         condition: service_healthy
@@ -40,10 +46,14 @@ services:
       NODE_ENV: production
       PORT: 3000
       LOG_LEVEL: info
-      DATABASE_URL: postgres://seatlock:seatlock@db:5432/seatlock
+      # SEATLOCK_DB=seatlock_load points the stack at the load-test database (wiped by load:seed).
+      DATABASE_URL: postgres://seatlock:seatlock@db:5432/${SEATLOCK_DB:-seatlock}
       # Local-only secret. Real deployments inject their own (never commit a real one).
       JWT_SECRET: local-docker-secret-not-for-real-use-0123456789
       PAYMENT_WEBHOOK_SECRET: local-docker-webhook-secret-not-for-real-use-01
+      # Metrics on their own port, reachable on the compose network only (not published below).
+      METRICS_HOST: 0.0.0.0
+      METRICS_PORT: 9464
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:
@@ -61,6 +71,41 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # ── Optional: docker compose --profile observability up ─────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [observability]
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - '127.0.0.1:9090:9090'
+    depends_on: [api]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [observability]
+    environment:
+      # Local only: no login, and bound to 127.0.0.1 below. Never expose this configuration.
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - '127.0.0.1:3001:3000'
+    depends_on: [prometheus]
+
+  # ── Load generator: docker compose --profile load run --rm k6 run /load/<scenario>.js ─────────
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    volumes:
+      - ./load:/load
+    environment:
+      BASE_URL: http://api:3000
+    depends_on: [api]
 
 volumes:
   db-data:

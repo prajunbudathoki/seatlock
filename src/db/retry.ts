@@ -12,7 +12,11 @@ import { isRetryableTransactionError } from './errors.js';
  */
 export async function withTransactionRetry<T>(
   run: () => Promise<T>,
-  { attempts = 3, logger }: { attempts?: number; logger?: Logger } = {},
+  {
+    attempts = 3,
+    logger,
+    onRetry,
+  }: { attempts?: number; logger?: Logger; onRetry?: (err: unknown) => void } = {},
 ): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -21,6 +25,7 @@ export async function withTransactionRetry<T>(
       if (attempt >= attempts || !isRetryableTransactionError(err)) throw err;
       const delayMs = 10 * 2 ** attempt + Math.random() * 20;
       logger?.warn({ err, attempt, delayMs }, 'retrying transaction');
+      onRetry?.(err);
       await sleep(delayMs);
     }
   }

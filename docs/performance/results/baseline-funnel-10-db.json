@@ -1,0 +1,135 @@
+{
+  "label": "baseline-funnel-10",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 4128
+      },
+      {
+        "status": "sold",
+        "n": 872
+      }
+    ],
+    "holds": [
+      {
+        "status": "converted",
+        "n": 599
+      }
+    ],
+    "orders": [
+      {
+        "status": "confirmed",
+        "n": 599
+      }
+    ],
+    "payments": [
+      {
+        "status": "succeeded",
+        "n": 599
+      }
+    ],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 151,
+      "total_ms": 757,
+      "mean_ms": 5.013,
+      "pct": 26,
+      "rows": 755000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 599,
+      "total_ms": 266.1,
+      "mean_ms": 0.444,
+      "pct": 9.1,
+      "rows": 872,
+      "query": "WITH items AS ( SELECT hs.hold_id, hs.event_seat_id, pt.name AS tier_name, pt.price_cents FROM hold_seats hs JOIN event_seats s ON s.id = hs.event_seat_id JOIN "
+    },
+    {
+      "calls": 599,
+      "total_ms": 235.6,
+      "mean_ms": 0.393,
+      "pct": 8.1,
+      "rows": 872,
+      "query": "WITH sold AS ( UPDATE event_seats s SET status = $4, hold_id = $5, held_until = $6 FROM order_items i WHERE i.order_id = $1 AND s.id = i.event_seat_id RETURNING"
+    },
+    {
+      "calls": 151,
+      "total_ms": 145.9,
+      "mean_ms": 0.966,
+      "pct": 5,
+      "rows": 151,
+      "query": "select (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END), count(*)::int from \"event_seats\" where \"event_seats\".\"event_i"
+    },
+    {
+      "calls": 684,
+      "total_ms": 119.6,
+      "mean_ms": 0.175,
+      "pct": 4.1,
+      "rows": 684,
+      "query": "insert into \"holds\" (\"id\", \"user_id\", \"event_id\", \"status\", \"expires_at\", \"created_at\", \"updated_at\") values (default, $1, $2, default, now() + make_interval(se"
+    },
+    {
+      "calls": 1607,
+      "total_ms": 118.8,
+      "mean_ms": 0.074,
+      "pct": 4.1,
+      "rows": 1607,
+      "query": "select \"orders\".\"id\", \"orders\".\"hold_id\", \"orders\".\"event_id\", \"orders\".\"status\", \"orders\".\"total_cents\", \"orders\".\"created_at\", CASE WHEN \"orders\".\"status\" = $"
+    },
+    {
+      "calls": 1607,
+      "total_ms": 95.8,
+      "mean_ms": 0.06,
+      "pct": 3.3,
+      "rows": 2337,
+      "query": "select \"order_items\".\"event_seat_id\", \"event_seats\".\"section\", \"event_seats\".\"row\", \"event_seats\".\"number\", \"order_items\".\"tier_name\", \"order_items\".\"price_cent"
+    },
+    {
+      "calls": 599,
+      "total_ms": 85.5,
+      "mean_ms": 0.143,
+      "pct": 2.9,
+      "rows": 872,
+      "query": "update \"event_seats\" set \"held_until\" = (SELECT expires_at FROM holds WHERE id = $1) where (\"event_seats\".\"hold_id\" = $2 and \"event_seats\".\"status\" = $3) return"
+    },
+    {
+      "calls": 599,
+      "total_ms": 77,
+      "mean_ms": 0.128,
+      "pct": 2.6,
+      "rows": 599,
+      "query": "insert into \"payment_events\" (\"gateway_event_id\", \"payment_id\", \"type\", \"outcome\", \"received_at\") values ($1, $2, $3, $4, default) on conflict do nothing return"
+    },
+    {
+      "calls": 599,
+      "total_ms": 68.1,
+      "mean_ms": 0.114,
+      "pct": 2.3,
+      "rows": 599,
+      "query": "insert into \"payments\" (\"id\", \"order_id\", \"status\", \"amount_cents\", \"currency\", \"payment_token\", \"gateway_charge_id\", \"next_reconcile_at\", \"reconcile_attempts\","
+    },
+    {
+      "calls": 1198,
+      "total_ms": 63,
+      "mean_ms": 0.053,
+      "pct": 2.2,
+      "rows": 1198,
+      "query": "select \"payments\".\"id\", \"payments\".\"status\", \"payments\".\"amount_cents\", \"payments\".\"payment_token\", \"payments\".\"gateway_charge_id\", \"payments\".\"order_id\", \"orde"
+    },
+    {
+      "calls": 599,
+      "total_ms": 60.8,
+      "mean_ms": 0.102,
+      "pct": 2.1,
+      "rows": 599,
+      "query": "update \"payments\" set \"gateway_charge_id\" = $1, \"updated_at\" = now() where (\"payments\".\"id\" = $2 and \"payments\".\"gateway_charge_id\" IS NULL)"
+    }
+  ]
+}

@@ -2,6 +2,13 @@ import express, { type Express } from 'express';
 import type { Config } from '../config/env.js';
 import type { Database } from '../db/client.js';
 import type { Logger } from '../lib/logger.js';
+import {
+  createMetrics,
+  httpMetrics,
+  recordRouteBase,
+  registerDatabaseGauges,
+  type Metrics,
+} from '../lib/metrics.js';
 import { authRouter } from '../modules/auth/auth.routes.js';
 import { createAuthService } from '../modules/auth/auth.service.js';
 import { createTokenService } from '../modules/auth/tokens.js';
@@ -55,11 +62,14 @@ export interface AppDependencies {
   claimSeats?: SeatClaim;
   /** The payment gateway (ADR-013). The process entry point and tests supply one. */
   gateway: PaymentGateway;
+  /** Where metrics are recorded. Defaults to a fresh registry, so each app (and test) has its own. */
+  metrics?: Metrics;
 }
 
 export interface AppServices {
   /** Background charge submissions: `drain()` waits for them (shutdown, tests). */
   payments: PaymentsService;
+  metrics: Metrics;
 }
 
 /**
@@ -77,7 +87,9 @@ export function createAppWithServices({
   db,
   claimSeats = claimWithRowLocks,
   gateway,
+  metrics = createMetrics(),
 }: AppDependencies): { app: Express; services: AppServices } {
+  registerDatabaseGauges(metrics, db);
   // Wire modules together. Each piece receives what it needs; nothing reaches for globals.
   const tokens = createTokenService(config);
   const users = createUsersRepository(db);
@@ -85,7 +97,14 @@ export function createAppWithServices({
   const venues = createVenuesRepository(db);
   const events = createEventsService({ events: createEventsRepository(db), venues });
   const holdsRepository = createHoldsRepository(db);
-  const holds = createHoldsService({ db, holds: holdsRepository, claimSeats, config, logger });
+  const holds = createHoldsService({
+    db,
+    holds: holdsRepository,
+    claimSeats,
+    config,
+    logger,
+    metrics,
+  });
   const paymentsRepository = createPaymentsRepository(db, {
     reconcileAfterSeconds: config.RECONCILE_AFTER_SECONDS,
     maxBackoffSeconds: config.RECONCILE_MAX_BACKOFF_SECONDS,
@@ -97,6 +116,7 @@ export function createAppWithServices({
     gateway,
     config,
     logger,
+    metrics,
   });
   const orders = createOrdersService({
     db,
@@ -106,6 +126,7 @@ export function createAppWithServices({
     paymentsService: payments,
     config,
     logger,
+    metrics,
   });
 
   const app = express();
@@ -113,6 +134,8 @@ export function createAppWithServices({
 
   // Order matters: request ID and logging first, so everything after it can log with the ID.
   app.use(requestLogger(logger));
+  app.use(httpMetrics(metrics));
+  app.use('/v1', recordRouteBase);
   // Webhooks read their own raw body (the signature covers the exact bytes), so they come
   // before the JSON parser.
   app.use(
@@ -141,5 +164,5 @@ export function createAppWithServices({
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  return { app, services: { payments } };
+  return { app, services: { payments, metrics } };
 }
