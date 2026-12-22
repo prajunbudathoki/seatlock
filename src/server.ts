@@ -3,6 +3,7 @@ import { loadConfig } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { createAppWithServices } from './http/app.js';
 import { createLogger } from './lib/logger.js';
+import { collectProcessMetrics, startMetricsServer } from './lib/metrics.js';
 import { startPeriodic } from './lib/periodic.js';
 import { startExpirySweeper } from './modules/holds/expiry-sweeper.js';
 import { SimulatedGateway, startWebhookDispatcher } from './modules/payments/simulated-gateway.js';
@@ -14,6 +15,17 @@ const db = createDatabase(config, logger);
 // process over real HTTP, signed, so the whole webhook path runs as it would in production.
 const gateway = new SimulatedGateway();
 const { app, services } = createAppWithServices({ config, logger, db, gateway });
+
+collectProcessMetrics(services.metrics);
+const metricsServer =
+  config.METRICS_PORT > 0
+    ? startMetricsServer({
+        metrics: services.metrics,
+        port: config.METRICS_PORT,
+        host: config.METRICS_HOST,
+        logger,
+      })
+    : undefined;
 
 const server: Server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT, env: config.NODE_ENV }, 'SeatLock API listening');
@@ -75,6 +87,7 @@ function shutdown(signal: NodeJS.Signals): void {
   }, config.SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
+  metricsServer?.close();
   server.close((serverErr) => {
     // Let a sweep in progress finish before closing the pool it is using.
     // In-flight charge submissions and deliveries finish first: stopping mid-call would leave a

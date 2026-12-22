@@ -3,11 +3,12 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { Database, Transaction } from '../../db/client.js';
-import { isLockTimeout } from '../../db/errors.js';
+import { isLockTimeout, pgErrorCode } from '../../db/errors.js';
 import { withTransactionRetry } from '../../db/retry.js';
 import { idempotencyKeys } from '../../db/schema/index.js';
 import { AppError } from '../../http/errors.js';
 import type { Logger } from '../../lib/logger.js';
+import { retryReason, type Metrics } from '../../lib/metrics.js';
 
 /** Identifies one logical request: who sent it, under which key, and what exactly it asked for. */
 export interface IdempotencyContext {
@@ -103,7 +104,7 @@ export function requestFingerprint(method: string, path: string, body: unknown):
 export async function runInTransaction(
   db: Database,
   idempotency: IdempotencyContext | undefined,
-  deps: { logger: Logger; keyTtlSeconds: number },
+  deps: { logger: Logger; keyTtlSeconds: number; metrics?: Metrics | undefined },
   work: (tx: Transaction) => Promise<StoredResponse>,
 ): Promise<TransactionResult> {
   try {
@@ -131,10 +132,15 @@ export async function runInTransaction(
           }
           return { ...response, replayed: false };
         }),
-      { logger: deps.logger },
+      {
+        logger: deps.logger,
+        onRetry: (err) =>
+          deps.metrics?.transactionRetries.inc({ reason: retryReason(pgErrorCode(err)) }),
+      },
     );
   } catch (err) {
     if (isLockTimeout(err)) {
+      deps.metrics?.lockTimeouts.inc();
       throw new AppError(503, 'Seats are busy, try again', {
         type: '/problems/lock-timeout',
         headers: { 'Retry-After': '1' },

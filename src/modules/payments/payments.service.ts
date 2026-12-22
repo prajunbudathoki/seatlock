@@ -1,6 +1,7 @@
 import type { Config } from '../../config/env.js';
 import type { Database, Transaction } from '../../db/client.js';
 import type { Logger } from '../../lib/logger.js';
+import { createMetrics, type Metrics } from '../../lib/metrics.js';
 import type { HoldsRepository } from '../holds/holds.repository.js';
 import { runInTransaction } from '../idempotency/idempotency.js';
 import type { PaymentGateway } from './gateway.js';
@@ -64,8 +65,10 @@ export function createPaymentsService(deps: {
   gateway: PaymentGateway;
   config: Pick<Config, 'GATEWAY_TIMEOUT_MS' | 'RECONCILE_BATCH_SIZE'>;
   logger: Logger;
+  metrics?: Metrics;
 }) {
   const { db, payments, holds, gateway, config, logger } = deps;
+  const metrics = deps.metrics ?? createMetrics();
   const inFlight = new Set<Promise<void>>();
 
   /**
@@ -223,7 +226,7 @@ export function createPaymentsService(deps: {
       const result = await runInTransaction(
         db,
         undefined,
-        { logger, keyTtlSeconds: 0 },
+        { logger, keyTtlSeconds: 0, metrics },
         async (tx) => {
           const p = await payments.find(paymentId, tx);
           if (!p) return { status: 200, body: { result: 'unknown-payment' as const } };
@@ -253,6 +256,7 @@ export function createPaymentsService(deps: {
       );
 
       const body = result.body as { result: ApplyResult; refund?: { chargeId: string } };
+      metrics.paymentOutcomes.inc({ outcome: outcome.kind, result: body.result });
       // After commit, never inside the transaction (ADR-005). If this fails the payment stays
       // refund_pending, and reconciliation retries it with the same key.
       if (body.refund) await service.requestRefund(paymentId, body.refund.chargeId);
@@ -260,6 +264,7 @@ export function createPaymentsService(deps: {
     },
 
     async requestRefund(paymentId: string, chargeId: string): Promise<void> {
+      metrics.refundsRequested.inc();
       try {
         await gateway.refund({ chargeId, idempotencyKey: `${paymentId}:refund` });
       } catch (err) {
@@ -294,6 +299,7 @@ export function createPaymentsService(deps: {
       } catch (err) {
         // A timeout or a network error: the charge may or may not have happened. Never 'failed'
         // (the customer may have been charged): 'unknown', for reconciliation to find out.
+        metrics.gatewayTimeouts.inc();
         await payments.transitionPayment(db.orm, paymentId, ['initiated'], 'unknown');
         logger.warn({ err, paymentId }, 'gateway did not answer: payment unknown');
         return;
@@ -324,6 +330,7 @@ export function createPaymentsService(deps: {
           action = 'error';
         }
         tally[action] = (tally[action] ?? 0) + 1;
+        metrics.reconcileActions.inc({ action });
       }
       if (Object.keys(tally).length > 0) logger.info({ tally }, 'reconciliation');
       return tally;

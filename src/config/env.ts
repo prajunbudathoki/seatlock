@@ -51,6 +51,14 @@ const envSchema = z.object({
   EXPIRY_SWEEP_INTERVAL_MS: z.coerce.number().int().min(0).default(30_000),
   EXPIRY_SWEEP_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(500),
 
+  /**
+   * Prometheus metrics (NFR-9) on their own port, never the public one. 0 disables. The host
+   * defaults to loopback; in Docker it is 0.0.0.0 on the internal network, and the port is not
+   * published to the host.
+   */
+  METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9464),
+  METRICS_HOST: z.string().default('127.0.0.1'),
+
   /** How long graceful shutdown may take before the process is forced to exit (ms). */
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
 });
