@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
-**Current phase: Phase 7 (Payments). PR 7a merged (PR #7, CI green). PR 7b (uncertainty: timeouts, reconciliation) built on `feat/reconciliation`, awaiting PR and CI.** Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 8 (Observability and load). PR 8a (metrics, k6 scenarios, baseline report) in progress on `feat/observability`.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -15,8 +15,8 @@ Last updated: 2026-12-21
 | 4. Reservations ⭐ | Holds and concurrency (the core) | ✅ Done |
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
-| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | 🔄 7b built, awaiting merge |
-| 8. Observability and load | Metrics, k6, performance report | ⬜ |
+| 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
+| 8. Observability and load | Metrics, k6, performance report | 🔄 In progress (8a) |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
 ## Phase details and exit criteria
@@ -83,7 +83,7 @@ Last updated: 2026-12-21
 - [x] Invariants: held seat expires with its hold; pending orders and payment_pending holds pair up; order items = hold seats, total = sum
 - **Exit:** ✅ 20 concurrent same-key checkouts, 20 runs: 1 order each run (19 duplicates per run got "in progress"). ✅ 20 concurrent different-key checkouts: 1 order each run. ✅ Different body/path with a used key: 422. ✅ Key in progress: immediate 409 with `Retry-After`. ✅ Checkout vs release: exactly one wins, both orders observed. ✅ Checkout at the expiry instant vs a grabber: never both, never 5xx; the start-time `now()` race reproduced deterministically (500 before the fix, 409 after). **Mutation-tested:** without the advisory lock, still 1 order but wrong retry answers; without the hold guard, `UNIQUE(hold_id)` still held it to 1 order; without both, 20/20 checkouts created orders. 164/164 tests passing locally. ✅ CI green on PR #6 and `master` (164/164; race outcomes on CI matched local: same-key 20 created + 380 in-progress, checkout vs release 9/11, expiry race 16/24).
 
-### Phase 7: Payments
+### Phase 7: Payments ✅
 **PR 7a: payments and confirmation** ✅
 - [x] `0006_create_payments_and_bookings`: `payments` (one per order), `payment_events` (webhook dedupe), `bookings` (`UNIQUE(event_seat_id)`, must be order items)
 - [x] `PaymentGateway` interface; simulated gateway (`sim_ok`, `sim_decline`) with an outbox and an HTTP dispatcher (dev/Docker)
@@ -94,7 +94,7 @@ Last updated: 2026-12-21
 - [x] ADR-013
 - **7a exit:** ✅ PRD §11 #5 (decline never confirms; seats free at once). ✅ §11 #7 (same webhook ×5 sequential and concurrent: one change). ✅ Late success honored when seats are free; refunded when not. ✅ Late success vs grabber, 20 runs ×3: exactly one owner every run, both outcomes seen. ✅ Real server: success confirmed via HTTP webhook, decline failed at once. **Mutation-tested:** no dedupe → still correct (guards), wrong reporting; no seat check → confirmed over another's valid hold, and a 500 on the next payment; no seat check + no `UNIQUE` → a seat sold twice. 181/181 tests passing locally. ✅ CI green on PR #7 and `master` (181/181; late payment vs grabber on CI: Ann 6 / Ben 14, one owner every run).
 
-**PR 7b: uncertainty** 🔄 (built, awaiting merge)
+**PR 7b: uncertainty** ✅
 - [x] `0007_payment_reconciliation_lease`: `next_reconcile_at`, `reconcile_attempts`, partial index `payments_reconcile_due_idx`
 - [x] Gateway timeouts (`GATEWAY_TIMEOUT_MS`) → `unknown`, never `failed`; `getCharge` on the gateway interface
 - [x] Simulated gateway: `sim_timeout`, `sim_timeout_decline`, `sim_no_webhook`; fault switches (`dropRequests`, `arrivalDelayMs`, `failRefunds`); call counters and `capturedPaymentIds` for a ledger check
@@ -102,7 +102,7 @@ Last updated: 2026-12-21
 - [x] `startPeriodic` (`src/lib/periodic.ts`) shared by the sweeper, the dispatcher and the reconciler; graceful shutdown waits for all of them
 - [x] ADR-014
 - **Exit:** ✅ PRD §11 #6: timeout, lost webhook, crash after commit, outage during checkout, outage during reconciliation, and failed refund scenarios all end `confirmed`, `failed`, or `cancelled` + `refunded`. ✅ 20-buyer mixed scenario (dropped/duplicated/shuffled webhooks, expiries, grabbers): 0 unresolved, no `pending_payment` orders, gateway captures = our succeeded payments, invariants hold. ✅ Reconciler vs webhook, 10 runs: confirmed once each. ✅ Two reconcilers at once: no duplicated work (10 `getCharge` calls for 10 payments). ✅ Real server: a `sim_no_webhook` order was confirmed by the reconciler alone. **Mutation-tested:** a timeout recorded as `failed` → 9/16 tests fail, and with a lost webhook the gateway kept money for a failed order with nothing left to notice; resubmit with a new key → double charge; no lease → 19 `getCharge` calls instead of 10, final state still correct. 197/197 tests passing locally.
-- **Phase 7 exit:** pending CI on PR 7b.
+- **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
 ### Phase 8: Observability and load
 - [ ] Metrics endpoint plus a dashboard; k6 ticket-drop scenario
