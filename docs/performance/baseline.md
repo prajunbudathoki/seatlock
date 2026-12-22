@@ -1,5 +1,7 @@
 # Baseline performance report (Phase 8a)
 
+> **Correction (Phase 8b).** These runs are pessimistic. The load average was not recorded, and the machine was probably busy with other work. Rerun on a quiet machine, the same `master` code holds NFR-4 at 40 seat-map reads per second, not 20, and the ticket drop's p95 is 6–122 ms. Read this report for the method and the shape of the problem, and the [8b report](seat-map-cache.md) for the corrected A/B numbers. The analysis of where time goes still stands, except that the seat map's Node cost is mostly turning rows into objects, not `JSON.stringify` (profiled in 8b).
+
 - Date: 2026-12-22
 - Code: `feat/observability` (Phase 7 complete, plus metrics). Nothing has been optimised yet.
 - Raw data: [`results/`](results/). Each `<label>.json` is a k6 summary; `<label>-db.json` holds the invariant result, the final database state and the top queries.
