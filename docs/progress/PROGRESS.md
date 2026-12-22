@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 8 (Observability and load). PR 8a (metrics, k6 scenarios, baseline report) built on `feat/observability`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 8 (Observability and load). PR 8a merged (PR #9, CI green). PR 8b (seat-map cache, ADR-015) in progress on `feat/seat-map-cache`.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-22
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
-| 8. Observability and load | Metrics, k6, performance report | 🔄 8a built, awaiting merge |
+| 8. Observability and load | Metrics, k6, performance report | 🔄 In progress (8b) |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
 ## Phase details and exit criteria
@@ -105,7 +105,7 @@ Last updated: 2026-12-22
 - **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
 ### Phase 8: Observability and load
-**PR 8a: instruments and baseline** 🔄 (built, awaiting merge)
+**PR 8a: instruments and baseline** ✅
 - [x] Prometheus metrics (`prom-client`, one registry per app): HTTP latency by route template, hold outcomes, seat-claim time, retries, lock timeouts, payment outcomes, reconciler actions; scrape-time gauges for the pool and unresolved payments; served on a separate internal port
 - [x] `pg_stat_statements` in the compose `db`; separate `seatlock_load` database
 - [x] Opt-in Prometheus + Grafana (`--profile observability`) with a provisioned 10-panel dashboard
@@ -117,9 +117,9 @@ Last updated: 2026-12-22
   - ✅ Invariants held after every run, with 0 deadlocks.
   - ✅ First look at ADR-008: the idempotency and rate-limit conditions are not met. The seat-map condition is met, but the cost is in Node, not Postgres.
   - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
-  - 204/204 tests passing locally.
+  - 204/204 tests passing locally. ✅ CI green on PR #9 and `master` (204/204, Docker smoke test passed).
 
-**PR 8b: one bottleneck fixed, and the Redis decision** ⬜
+**PR 8b: one bottleneck fixed, and the Redis decision** 🔄
 - [ ] Pick from the baseline candidates (seat-map serialisation is the leading one), measure before and after with the same scenarios
 - [ ] ADR-015: ADR-008's conditions evaluated with numbers
 - **Exit:** a measured before/after for one fix; ADR-008's Redis revisit conditions have been evaluated.
