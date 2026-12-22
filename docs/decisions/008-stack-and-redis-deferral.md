@@ -45,3 +45,5 @@ Redis is reconsidered if **Phase 8 measurements** show any of:
 - Seat-map reads are a top contributor to database load or exceed their latency target.
 - We run multiple instances and need shared rate limits.
 - Idempotency-key lookups measurably load the database.
+
+*Evaluated in ADR-015 (Phase 8b, measured): the seat-map condition was met, and solved with a 1 s in-process response cache instead of Redis. The other two conditions are not met. Redis remains deferred.*
