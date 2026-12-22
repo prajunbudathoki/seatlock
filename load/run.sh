@@ -17,6 +17,11 @@ shift 2
 export SEATLOCK_DB=seatlock_load
 
 npx tsx load/seed.ts
+# Other programs competing for the CPU distort the numbers (a busy browser once made a run look
+# like a 20x regression). Record the load average so a noisy run shows up in the results.
+LOAD_AVG_BEFORE=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)
+export LOAD_AVG_BEFORE
+echo "load average before the run: $LOAD_AVG_BEFORE"
 status=0
 docker compose --profile load run --rm --no-deps \
   --user "$(id -u):$(id -g)" \

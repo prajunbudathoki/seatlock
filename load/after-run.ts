@@ -77,7 +77,7 @@ try {
 
   writeFileSync(
     `docs/performance/results/${label}-db.json`,
-    `${JSON.stringify({ label, violations, outcome, topQueries }, null, 2)}\n`,
+    `${JSON.stringify({ label, loadAverageBefore: process.env.LOAD_AVG_BEFORE ?? null, violations, outcome, topQueries }, null, 2)}\n`,
   );
   if (violations.length > 0) process.exitCode = 1;
 } finally {
