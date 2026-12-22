@@ -81,9 +81,22 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Never give up automatically | 🟡 | ADR-014 §5 | An attempt limit that marks `failed` is the M1 bug again, just later. Escalate to a human (monitoring) instead. |
 | Ledger check across systems | 🟢 | `ledgerCheck` in `reconciliation.test.ts` | Compare what the gateway kept with what we think succeeded, one entry per charge. It caught M2 (a new key on resubmit = a double charge), which our own invariants could not see. |
 | Fault injection in a fake dependency | 🟡 | `SimulatedGateway` switches | `dropRequests`, `arrivalDelayMs`, `failRefunds`, and call counters make outages, slow answers and late arrivals reproducible in tests. The fake is only useful if it can fail the way the real thing does. |
+| Metrics and label cardinality | 🟡 | `src/lib/metrics.ts` | Each distinct label value is a separate time series: label by route template and outcome, never by id. A test asserts no id appears in the output. |
+| Counters, gauges, histograms | 🟡 | `createMetrics` | Counters only go up (use `rate()`); gauges are read at scrape time (`collect()`); histograms give percentiles at query time via buckets, so put the buckets near the targets. |
+| Coordinated omission | 🟡 | `load/lib.js`, arrival-rate executors | Looping users wait for slow responses, so a slow server gets less load and the tail looks better than it is. Send requests on a clock; report `dropped_iterations` when the generator can't keep up. |
+| Queueing near saturation | 🟢 | Seat map at 30/s: p95 50 ms, 1,704 ms, 253 ms across 3 runs | Below capacity, latency is flat; near it, small bursts create queues that drain slowly, so runs vary wildly; past it, the queue grows without bound (p95 in seconds). One passing run near the limit proves nothing. |
+| Find which resource is saturated before optimising | 🟢 | Baseline report, "Where the time goes" | The seat map was 84.5% of DB time, but Postgres sat at ≤53% CPU while Node hit 169%. Making the query faster or caching in Redis wouldn't fix CPU spent serialising JSON in Node. A share of DB time is not the same as DB load. |
+| Little's law and pool waits | 🟡 | `seatlock_db_pool_connections{state="waiting"}` peaked at 788 | Connections busy = throughput × time each is held. A busy event loop stretches the time between a transaction's statements, so each connection is held longer and requests queue for the pool, not in Postgres. Seat claim stayed ≤46 ms while the hold request reached 4.85 s. |
+| Correctness under load | 🟢 | `load/after-run.ts` | Invariants after every run. Overloaded runs got slow, never wrong: the 463 orders pending when the 40/s funnel ended all confirmed afterwards. |
+| Feedback loops in clients | 🟡 | Funnel at 40/s: 50,944 polls | Slower confirmations → more customers waiting → more polls → slower everything. Back-off hints (`Retry-After`) or push break the loop. |
+| Trust the database, not the load generator | 🟢 | Funnel 40/s: k6 said 0 unconfirmed, the DB said 463 pending | k6 does not count iterations it stops at the end of a run. Cross-check outcomes against the system of record. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 8a: why does the seat-map p95 jump from about 50 ms to several seconds between 30 and 40 requests per second, instead of rising smoothly? Use the API CPU numbers and a single-threaded event loop to explain it.
+- Phase 8a: during the PEAK=200 drop, seat claiming took ≤46 ms but the hold request took up to 4.85 s. Where did the rest go? Would raising `DB_POOL_MAX` from 10 to 50 fix it? What would you measure to find out?
+- Phase 8a: ADR-008 says to consider Redis when seat-map reads are a top database cost. They are, at 84.5%. Why is "add Redis" still not the obvious answer?
 
 - Phase 7b walkthrough: Ann's `createCharge` times out, but the gateway did charge her, and the webhook is lost. Narrate what each part of the system believes over the next few minutes (`submit`, the lease, `claimDue`, `getCharge`, `applyOutcome`), and what Ann sees at each step. Then do the same with M1 applied, and point to the exact moment the money is stranded.
 - Phase 7b: two reconcilers start at the same instant. Why does each get different payments, and why would they still end up correct if the lease were removed? What does the lease buy, then?
@@ -106,6 +119,12 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-22: Phase 8a observability and baseline.**
+  - Built Prometheus metrics (a per-app registry, scraped on an internal port) and opt-in Grafana.
+  - Wrote k6 scenarios with arrival-rate executors, plus a seed script and after-run invariant checks.
+  - Baseline: NFR-3 holds at 100 customers/s and NFR-4 at 20 reads/s on this laptop. The limit is Node's CPU and the connection-pool queue, not Postgres or row locks.
+  - The metrics tests caught route labels losing their prefix on error responses.
 
 - **2026-12-21: Phase 7b uncertainty.** Timeouts become `unknown`; a leased reconciler (`next_reconcile_at`, `SKIP LOCKED`, exponential backoff) asks the gateway and applies the answer through `applyOutcome`. A ledger check compares the gateway's charges with ours. Mutations: a timeout recorded as `failed` stranded money; a new key on resubmit charged twice; no lease only wasted calls.
 

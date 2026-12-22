@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 8 (Observability and load). PR 8a (metrics, k6 scenarios, baseline report) in progress on `feat/observability`.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 8 (Observability and load). PR 8a (metrics, k6 scenarios, baseline report) built on `feat/observability`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-22
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
-| 8. Observability and load | Metrics, k6, performance report | 🔄 In progress (8a) |
+| 8. Observability and load | Metrics, k6, performance report | 🔄 8a built, awaiting merge |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
 ## Phase details and exit criteria
@@ -105,9 +105,24 @@ Last updated: 2026-12-22
 - **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
 ### Phase 8: Observability and load
-- [ ] Metrics endpoint plus a dashboard; k6 ticket-drop scenario
-- [ ] Performance report on stated hardware; one bottleneck fixed, with before and after numbers
-- **Exit:** a measured report exists; ADR-008's Redis revisit conditions have been evaluated.
+**PR 8a: instruments and baseline** 🔄 (built, awaiting merge)
+- [x] Prometheus metrics (`prom-client`, one registry per app): HTTP latency by route template, hold outcomes, seat-claim time, retries, lock timeouts, payment outcomes, reconciler actions; scrape-time gauges for the pool and unresolved payments; served on a separate internal port
+- [x] `pg_stat_statements` in the compose `db`; separate `seatlock_load` database
+- [x] Opt-in Prometheus + Grafana (`--profile observability`) with a provisioned 10-panel dashboard
+- [x] k6 (pinned image) scenarios: `seat-map`, `ticket-drop`, `funnel`; arrival-rate executors, excluded warm-up, seed script with pre-minted tokens, invariant check and query stats after every run
+- [x] Baseline report: `docs/performance/baseline.md`, raw results committed
+- **8a exit:** ✅ The report exists, with p50/p95/p99, throughput, dropped iterations and the machine stated (PRD §11 #8).
+  - ✅ NFR-3 holds at PEAK=100 (3 of 3 runs) and fails at 200.
+  - ✅ NFR-4 holds at 20 reads/s (3 of 3), is unreliable at 30 (1 of 3), and fails beyond.
+  - ✅ Invariants held after every run, with 0 deadlocks.
+  - ✅ First look at ADR-008: the idempotency and rate-limit conditions are not met. The seat-map condition is met, but the cost is in Node, not Postgres.
+  - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
+  - 204/204 tests passing locally.
+
+**PR 8b: one bottleneck fixed, and the Redis decision** ⬜
+- [ ] Pick from the baseline candidates (seat-map serialisation is the leading one), measure before and after with the same scenarios
+- [ ] ADR-015: ADR-008's conditions evaluated with numbers
+- **Exit:** a measured before/after for one fix; ADR-008's Redis revisit conditions have been evaluated.
 
 ### Phase 9: Showcase
 - [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
@@ -117,7 +132,10 @@ Last updated: 2026-12-22
 
 - JWTs cannot be revoked before expiry (ADR-007).
 - A payment stuck in `unknown` blocks that user from a new hold on that event until reconciliation (PRD FR-8).
-- Performance targets in the PRD are provisional and unmeasured.
+- Performance numbers are from one laptop shared by the load generator, API and database (`docs/performance/baseline.md`). Comparable across changes, not a production capacity claim.
+- The seat map caps at about 20–30 reads/s on that laptop (NFR-4); under overload, requests queue for the 10 pooled connections. PR 8b addresses one of these.
+- Order polling has no back-off hint; under overload, polls multiply (baseline funnel at 40/s).
+- The simulated gateway delivers webhooks one at a time; a real gateway would deliver in parallel.
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
 - Test files run sequentially (shared database). The full suite takes about 2 minutes locally (127 s for 197 tests). The reconciliation file accounts for about 15 s of that; the rest has not been profiled. Look at it before it slows CI further.
