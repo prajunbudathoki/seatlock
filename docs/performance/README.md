@@ -1,6 +1,6 @@
 # Performance testing
 
-How SeatLock is load-tested, and how to reproduce the numbers. Results: [baseline report](baseline.md).
+How SeatLock is load-tested, and how to reproduce the numbers. Results: [baseline report](baseline.md) (8a) and the [seat-map cache before/after](seat-map-cache.md) (8b).
 
 ## What runs where
 
@@ -52,6 +52,7 @@ A k6 exit code of 99 means a threshold failed. That is a result, not a crash: `r
 - **No password hashing during the test.** Customers are created by the seed with tokens from the API's own token service. Signing up during the test would mean measuring argon2 (ADR-007).
 - **Correctness under load is part of the result.** After every run, `after-run.ts` checks the database invariants (no seat held twice, none sold twice, money matches bookings). Every run in the report passed.
 - **Repeat the runs near a limit.** One run near saturation proves little. The report shows 3 runs wherever the result was close to a threshold.
+- **Check the machine is quiet, and record it.** `run.sh` prints the load average before each run and stores it in `<label>-db.json`. A browser using two cores once turned a 6 ms p95 into 2 s. Compare only runs taken under the same conditions, interleaved (A/B), not against numbers from another day.
 - **Name the machine, and its limits.** k6, the API, Postgres and Prometheus share one laptop, so the load generator competes with the server for CPU. Numbers are for comparing changes on this machine, not a capacity promise for production hardware.
 
 ## Metrics

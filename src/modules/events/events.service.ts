@@ -4,9 +4,16 @@ import type { VenuesRepository } from '../venues/venues.repository.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import type { EventsRepository } from './events.repository.js';
 import type { CreateEventBody, UpdateEventBody } from './events.schemas.js';
+import { createSeatMapCache, type SeatMapCache } from './seat-map-cache.js';
 
-export function createEventsService(deps: { events: EventsRepository; venues: VenuesRepository }) {
+export function createEventsService(deps: {
+  events: EventsRepository;
+  venues: VenuesRepository;
+  /** Seat-map responses (FR-5, ADR-015). Defaults to no caching. */
+  seatMapCache?: SeatMapCache;
+}) {
   const { events, venues } = deps;
+  const seatMapCache = deps.seatMapCache ?? createSeatMapCache({ ttlMs: 0 });
 
   /**
    * A conditional UPDATE matched no row. Work out why, only to pick the right response.
@@ -79,10 +86,16 @@ export function createEventsService(deps: { events: EventsRepository; venues: Ve
       return event;
     },
 
-    async seatMap(eventId: string, viewerId: string | undefined) {
-      // Same visibility rule as the event itself: no seat maps of other organizers' drafts.
-      if (!(await events.findVisible(eventId, viewerId))) throw notFound('Event');
-      return events.seatMap(eventId);
+    /**
+     * The seat-map response body, as JSON bytes: `{ eventId, seats }`. The visibility check runs
+     * on EVERY request (a draft's map is its organizer's only), and only then may the shared,
+     * possibly up to SEAT_MAP_CACHE_MS old, body be served (FR-5).
+     */
+    async seatMapBody(eventId: string, viewerId: string | undefined): Promise<Buffer> {
+      if (!(await events.isVisible(eventId, viewerId))) throw notFound('Event');
+      return seatMapCache.get(eventId, async () =>
+        Buffer.from(JSON.stringify({ eventId, seats: await events.seatMap(eventId) })),
+      );
     },
 
     async listPublished(limit: number, cursor: string | undefined) {

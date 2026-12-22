@@ -54,6 +54,8 @@ services:
       # Metrics on their own port, reachable on the compose network only (not published below).
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
+      # Seat-map cache (ADR-015). SEAT_MAP_CACHE_MS=0 turns it off, e.g. for before/after runs.
+      SEAT_MAP_CACHE_MS: ${SEAT_MAP_CACHE_MS:-1000}
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:

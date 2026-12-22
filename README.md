@@ -2,14 +2,14 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phases 0–7 complete. Phase 8 (observability and load testing) in progress: metrics, k6 scenarios and a baseline report are in PR 8a. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phases 0–7 complete. Phase 8 (observability and load testing): metrics, k6 scenarios and a baseline merged; a measured seat-map cache and the Redis decision (ADR-015) in PR 8b. Phase 9 (showcase) next. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
 - [Product requirements](docs/PRD.md): domain model, state machines, rules, success criteria
 - [Architecture overview](docs/architecture/README.md)
 - [Architecture decision records](docs/decisions/README.md)
-- [Performance testing](docs/performance/README.md) · [Baseline report](docs/performance/baseline.md)
+- [Performance testing](docs/performance/README.md) · [Baseline report](docs/performance/baseline.md) · [Seat-map cache before/after](docs/performance/seat-map-cache.md)
 - [Progress](docs/progress/PROGRESS.md) · [Learning log](docs/learning/LEARNING.md)
 
 ## Stack
@@ -83,7 +83,7 @@ npm run bench:holds                                          # row locks vs cond
 - **One hold, one order:** 20 simultaneous checkouts of one hold, with the same key or with 20 different keys, create exactly one order (`checkout-concurrency.test.ts`). With the hold guard and `UNIQUE(hold_id)` removed, 20 of 20 created an order.
 - **Payments never leave money without a seat:** a late payment is honored only if its seats are still its own or free; otherwise the order is cancelled and refunded (`payments.test.ts`). A late payment racing another customer for the seat: exactly one gets it, every run, and the loser is refunded (`payments-concurrency.test.ts`). The same webhook 5 times changes state once.
 - **Uncertainty is resolved, not guessed:** a gateway timeout leaves the payment `unknown` (never `failed`), and a background reconciler asks the gateway what happened. Timeouts, lost webhooks, crashes after commit, outages and failed refunds all settle (`reconciliation.test.ts`). In a 20-buyer scenario with webhooks dropped, duplicated and shuffled, every payment resolves, and the gateway's captured charges equal our succeeded payments. Treating a timeout as `failed` made 9 of 16 of those tests fail, and left the gateway holding money for an order we had failed.
-- **Under load, too:** k6 ticket drops of up to 200 new customers per second (23,000 hold requests competing for the front rows of one 5,000-seat event) gave 0 deadlocks, 0 errors, and invariants held after every run. Overloaded runs got slow, never wrong ([baseline report](docs/performance/baseline.md)).
+- **Under load, too:** k6 ticket drops of up to 200 new customers per second (23,000 hold requests competing for the front rows of one 5,000-seat event) gave 0 deadlocks, 0 errors, and invariants held after every run. Overloaded runs got slow, never wrong ([baseline report](docs/performance/baseline.md)). A 1 s seat-map cache with single flight took the 5,000-seat map from 40 to 640 reads per second within NFR-4, measured A/B ([before/after](docs/performance/seat-map-cache.md), [ADR-015](docs/decisions/015-seat-map-cache-and-redis.md)).
 - Why and how: [ADR-002](docs/decisions/002-seat-locking-strategy.md), [ADR-010](docs/decisions/010-seat-claim-strategy-comparison.md), [ADR-011](docs/decisions/011-lock-order-and-expiry-sweeper.md), [ADR-012](docs/decisions/012-idempotency-and-checkout.md), [ADR-013](docs/decisions/013-payments-gateway-and-webhooks.md), [ADR-014](docs/decisions/014-payment-reconciliation.md).
 
 ## Scripts

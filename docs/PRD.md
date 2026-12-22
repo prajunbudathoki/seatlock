@@ -133,7 +133,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - FR-2: Organizers create events at their own venues and define price tiers. **Each tier covers whole sections**, and every section must be covered by exactly one tier (otherwise 422 listing missing and unknown sections). Per-seat price overrides are out of scope.
 - FR-3: Creating an event copies the venue layout into event seats.
 - FR-4: Anyone can list published events (paginated) and view an event's seat map with the **effective status** of each seat.
-- FR-5: Seat-map reads may be slightly stale. The guarantee is enforced at write time, not read time.
+- FR-5: Seat-map reads may be slightly stale. The guarantee is enforced at write time, not read time. Responses are cached per event for up to `SEAT_MAP_CACHE_MS` (1 s by default, ADR-015).
 - FR-5a: Only **draft** events can be edited (name, description, start time, time zone). Price tiers are fixed at creation. Publishing requires a start time in the future (database clock) and freezes the event.
 - FR-5b: Another organizer's venue or event behaves as if it did not exist (404) for both reads and writes (ADR-009).
 - FR-5c: The public list shows only published events that have not started, soonest first, with cursor pagination.
@@ -270,7 +270,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 | 5 | Failed payments never confirm bookings | Gateway failure mode tests. |
 | 6 | Late or unknown payments end consistently | Payment-after-expiry and timeout tests end in `confirmed`, or in `cancelled` + `refunded`. Nothing is stuck. Proven in `reconciliation.test.ts`: timeouts, lost webhooks, crashes after commit, outages, and failed refunds all settle. A 20-buyer mixed scenario ends with 0 unresolved payments, and the gateway's captured charges equal our `succeeded` payments (no money kept without a booking or a refund, NFR-2). |
 | 7 | Duplicate webhooks are harmless | The same webhook delivered 5 times gives one state change. |
-| 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. Baseline: `docs/performance/baseline.md`. On a 4-core laptop shared with the load generator, NFR-3 holds at a 100 customers/s ticket drop (3 of 3 runs) and NFR-4 holds at 20 seat-map reads/s (3 of 3); both fail at higher rates. |
+| 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. `docs/performance/baseline.md` (8a) and `docs/performance/seat-map-cache.md` (8b). On a quiet 4-core laptop shared with the load generator: NFR-3 holds at a 100 customers/s ticket drop (3 of 3 runs, p95 about 6 ms). NFR-4 holds at 640 seat-map reads/s with the 1 s cache (3 of 3), against 40/s without it. |
 | 9 | Reproducible environment | `docker compose up` from a fresh clone. CI runs the full suite on every push. |
 
 ## 12. Out of scope (MVP)

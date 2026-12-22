@@ -235,6 +235,8 @@ reconciler, every RECONCILE_INTERVAL_MS:
 - **Gauges read at scrape time:** pool connections (total, idle, waiting), unresolved payments, and the highest reconcile attempt count.
 - **Where they are served:** a separate port (`METRICS_PORT`, default 9464, host `METRICS_HOST`, default loopback). In Docker it binds `0.0.0.0` but is not published, so only Prometheus on the compose network can reach it.
 
+**Seat-map cache** (`src/modules/events/seat-map-cache.ts`, ADR-015): `GET /v1/events/:id/seats` checks visibility on every request (`isVisible`, one query), then serves the event's serialised body from an in-process cache for up to `SEAT_MAP_CACHE_MS` (1 s). Single flight means one rebuild per expiry, however many requests are waiting. The expiry is measured from the start of the rebuild, and at most 100 events are kept (LRU). FR-5 allows the staleness; holds still decide under row locks.
+
 **Local observability:** `docker compose --profile observability up` adds Prometheus (scraping every 5 s) and Grafana, with a pre-built dashboard (`docker/grafana/dashboards/seatlock.json`). Both are bound to 127.0.0.1.
 
 **Load tests:** k6 scenarios in `load/`, run against the compose stack on a separate `seatlock_load` database, with `pg_stat_statements` enabled in the `db` service. See [docs/performance](../performance/README.md) and the [baseline report](../performance/baseline.md).

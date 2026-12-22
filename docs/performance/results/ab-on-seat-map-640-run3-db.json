@@ -1,0 +1,116 @@
+{
+  "label": "ab-on-seat-map-640-run3",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 5000
+      }
+    ],
+    "holds": [],
+    "orders": [],
+    "payments": [],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 38552,
+      "total_ms": 462.8,
+      "mean_ms": 0.012,
+      "pct": 54.1,
+      "rows": 38552,
+      "query": "select \"id\" from \"events\" where (\"events\".\"id\" = $1 and \"events\".\"status\" = $2)"
+    },
+    {
+      "calls": 74,
+      "total_ms": 389.3,
+      "mean_ms": 5.261,
+      "pct": 45.5,
+      "rows": 370000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 1,
+      "total_ms": 1.6,
+      "mean_ms": 1.625,
+      "pct": 0.2,
+      "rows": 1,
+      "query": "SELECT CASE WHEN status = $1 AND held_until <= now() THEN $2 ELSE status::text END AS status, count(*)::int AS n FROM event_seats GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 17,
+      "total_ms": 0.2,
+      "mean_ms": 0.011,
+      "pct": 0,
+      "rows": 17,
+      "query": "SELECT coalesce(max(reconcile_attempts), $1)::int AS max FROM payments WHERE status IN ($2 /*, ... */)"
+    },
+    {
+      "calls": 3,
+      "total_ms": 0.2,
+      "mean_ms": 0.06,
+      "pct": 0,
+      "rows": 0,
+      "query": "WITH expired AS ( SELECT id FROM event_seats WHERE status = $2 AND held_until <= now() ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED ) UPDATE event_seats s SET st"
+    },
+    {
+      "calls": 17,
+      "total_ms": 0.2,
+      "mean_ms": 0.01,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM payments WHERE status IN ($1 /*, ... */) GROUP BY status"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.1,
+      "mean_ms": 0.097,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_statements_reset()"
+    },
+    {
+      "calls": 16,
+      "total_ms": 0.1,
+      "mean_ms": 0.006,
+      "pct": 0,
+      "rows": 16,
+      "query": "SELECT $1"
+    },
+    {
+      "calls": 3,
+      "total_ms": 0.1,
+      "mean_ms": 0.02,
+      "pct": 0,
+      "rows": 0,
+      "query": "WITH expired AS ( SELECT id FROM holds WHERE status = $2 AND expires_at <= now() ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED ) UPDATE holds h SET status = $3, u"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.1,
+      "mean_ms": 0.059,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM holds GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0,
+      "mean_ms": 0.041,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_reset()"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0,
+      "mean_ms": 0.038,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()"
+    }
+  ]
+}

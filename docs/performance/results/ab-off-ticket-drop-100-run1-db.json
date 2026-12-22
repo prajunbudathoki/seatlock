@@ -1,0 +1,125 @@
+{
+  "label": "ab-off-ticket-drop-100-run1",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 1163
+      },
+      {
+        "status": "held",
+        "n": 3837
+      }
+    ],
+    "holds": [
+      {
+        "status": "active",
+        "n": 1833
+      }
+    ],
+    "orders": [],
+    "payments": [],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 11980,
+      "total_ms": 1895.5,
+      "mean_ms": 0.158,
+      "pct": 38.6,
+      "rows": 11980,
+      "query": "insert into \"holds\" (\"id\", \"user_id\", \"event_id\", \"status\", \"expires_at\", \"created_at\", \"updated_at\") values (default, $1, $2, default, now() + make_interval(se"
+    },
+    {
+      "calls": 151,
+      "total_ms": 685.6,
+      "mean_ms": 4.541,
+      "pct": 14,
+      "rows": 755000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 11980,
+      "total_ms": 548.6,
+      "mean_ms": 0.046,
+      "pct": 11.2,
+      "rows": 0,
+      "query": "update \"holds\" set \"status\" = $1, \"updated_at\" = now() where (\"holds\".\"user_id\" = $2 and \"holds\".\"event_id\" = $3 and \"holds\".\"status\" = $4 and \"holds\".\"expires_"
+    },
+    {
+      "calls": 9334,
+      "total_ms": 438.4,
+      "mean_ms": 0.047,
+      "pct": 8.9,
+      "rows": 28058,
+      "query": "select \"id\", (CASE WHEN \"status\" = $1 AND \"held_until\" <= now() THEN $2::seat_status ELSE \"status\" END) from \"event_seats\" where (\"event_seats\".\"event_id\" = $3 "
+    },
+    {
+      "calls": 1120,
+      "total_ms": 312.7,
+      "mean_ms": 0.279,
+      "pct": 6.4,
+      "rows": 3124,
+      "query": "update \"event_seats\" set \"status\" = $1, \"hold_id\" = $2, \"held_until\" = (SELECT expires_at FROM holds WHERE id = $3) where (\"event_seats\".\"event_id\" = $4 and \"ev"
+    },
+    {
+      "calls": 11980,
+      "total_ms": 173.6,
+      "mean_ms": 0.014,
+      "pct": 3.5,
+      "rows": 11980,
+      "query": "select \"starts_at\" <= now() from \"events\" where (\"events\".\"id\" = $1 and \"events\".\"status\" = $2)"
+    },
+    {
+      "calls": 1833,
+      "total_ms": 128,
+      "mean_ms": 0.07,
+      "pct": 2.6,
+      "rows": 3837,
+      "query": "select \"event_seats\".\"id\", \"event_seats\".\"section\", \"event_seats\".\"row\", \"event_seats\".\"number\", \"event_seats\".\"price_tier_id\", \"price_tiers\".\"price_cents\" from"
+    },
+    {
+      "calls": 713,
+      "total_ms": 124,
+      "mean_ms": 0.174,
+      "pct": 2.5,
+      "rows": 713,
+      "query": "update \"event_seats\" set \"status\" = $1, \"hold_id\" = $2, \"held_until\" = (SELECT expires_at FROM holds WHERE id = $3) where (\"event_seats\".\"event_id\" = $4 and \"ev"
+    },
+    {
+      "calls": 2646,
+      "total_ms": 96.7,
+      "mean_ms": 0.037,
+      "pct": 2,
+      "rows": 2646,
+      "query": "select \"id\", (CASE WHEN \"status\" = $3 AND \"held_until\" <= now() THEN $4::seat_status ELSE \"status\" END) from \"event_seats\" where (\"event_seats\".\"event_id\" = $1 "
+    },
+    {
+      "calls": 509,
+      "total_ms": 91.4,
+      "mean_ms": 0.18,
+      "pct": 1.9,
+      "rows": 1018,
+      "query": "insert into \"hold_seats\" (\"hold_id\", \"event_seat_id\", \"event_id\") values ($1, $2, $3), ($4, $5, $6)"
+    },
+    {
+      "calls": 11980,
+      "total_ms": 85.7,
+      "mean_ms": 0.007,
+      "pct": 1.7,
+      "rows": 0,
+      "query": "SET LOCAL lock_timeout = $1"
+    },
+    {
+      "calls": 338,
+      "total_ms": 83.6,
+      "mean_ms": 0.247,
+      "pct": 1.7,
+      "rows": 1014,
+      "query": "insert into \"hold_seats\" (\"hold_id\", \"event_seat_id\", \"event_id\") values ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)"
+    }
+  ]
+}

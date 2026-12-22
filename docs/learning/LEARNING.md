@@ -90,9 +90,20 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Correctness under load | 🟢 | `load/after-run.ts` | Invariants after every run. Overloaded runs got slow, never wrong: the 463 orders pending when the 40/s funnel ended all confirmed afterwards. |
 | Feedback loops in clients | 🟡 | Funnel at 40/s: 50,944 polls | Slower confirmations → more customers waiting → more polls → slower everything. Back-off hints (`Retry-After`) or push break the loop. |
 | Trust the database, not the load generator | 🟢 | Funnel 40/s: k6 said 0 unconfirmed, the DB said 463 pending | k6 does not count iterations it stops at the end of a run. Cross-check outcomes against the system of record. |
+| Profile before you fix | 🟢 | 8b profile table | The baseline guessed "JSON serialisation". The profile said `JSON.stringify` takes 1 ms; turning 5,000 rows into objects takes about 10 ms. The fix (cache the bytes) skips both, but a different fix (a faster serialiser) would have done nothing. |
+| Caching with an allowed staleness | 🟡 | `seat-map-cache.ts`, FR-5, ADR-015 | Cache only what the spec allows to be stale, and keep the guarantee where writes happen (row locks). Authorization stays per request, before the cache. |
+| Cache stampede and single flight | 🟢 | `inFlight` map | When an entry expires under load, every waiting request would rebuild it at once. Share the in-flight promise. Mutation: 50 rebuilds instead of 1; in production, 9.3% of lookups were "shared". |
+| Bound staleness from the snapshot time | 🟡 | `expiresAt: startedAt + ttlMs` | Data is as old as the moment it was read, not the moment the rebuild finished. |
+| In-process cache vs Redis | 🟡 | ADR-015 | A remote cache adds a network hop plus a service and its failure modes. Use it when instances must share state. Per-read staleness doesn't need sharing. |
+| A/B on the same machine, and a quiet machine | 🟢 | 8b report, "a measurement that went wrong" | A browser using two cores made an unchanged code path look 20× slower, and probably made the whole baseline pessimistic. Record the load average; compare interleaved runs, never against another day's numbers. |
+| Find the next limit after a fix | 🟡 | 640/s, API at one core | Every fix moves the bottleneck. With the cache, the limit is writing 800 KB per response on one thread, and the load generator starts to matter too. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 8b: walk through 50 requests arriving within 2 ms of an expired seat-map entry: which one builds, what the other 49 await, and what happens if the build throws.
+- Phase 8b: why must the visibility check stay outside the cache? Construct the leak the mutation found.
+- Phase 8b: the baseline said NFR-4 failed at 30/s; the A/B said `master` holds at 40/s. Which number would you put on a CV, and why?
 
 - Phase 8a: why does the seat-map p95 jump from about 50 ms to several seconds between 30 and 40 requests per second, instead of rising smoothly? Use the API CPU numbers and a single-threaded event loop to explain it.
 - Phase 8a: during the PEAK=200 drop, seat claiming took ≤46 ms but the hold request took up to 4.85 s. Where did the rest go? Would raising `DB_POOL_MAX` from 10 to 50 fix it? What would you measure to find out?
@@ -119,6 +130,12 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-22: Phase 8b seat-map cache.**
+  - Profiled the seat map: turning rows into objects, not serialising, was the cost.
+  - Added an in-process 1 s cache of the response bytes, with single flight and a per-request visibility check.
+  - A busy browser corrupted a set of runs. That led to an A/B method on a quiet machine with the load average recorded, and a correction to the baseline.
+  - Result: NFR-4 went from 40 to 640 reads per second. Redis is still not needed (ADR-015).
 
 - **2026-12-22: Phase 8a observability and baseline.**
   - Built Prometheus metrics (a per-app registry, scraped on an internal port) and opt-in Grafana.

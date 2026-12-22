@@ -154,6 +154,15 @@ export function createEventsRepository(db: Database) {
       return state;
     },
 
+    /** Only the yes/no of `findVisible`: one indexed lookup instead of three queries. */
+    async isVisible(eventId: string, viewerId: string | undefined): Promise<boolean> {
+      const [row] = await db.orm
+        .select({ id: events.id })
+        .from(events)
+        .where(and(eq(events.id, eventId), visibleTo(viewerId)));
+      return row !== undefined;
+    },
+
     async findVisible(
       eventId: string,
       viewerId: string | undefined,
