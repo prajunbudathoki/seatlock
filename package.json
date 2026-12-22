@@ -20,7 +20,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "bench:holds": "tsx scripts/bench-holds.ts",
-    "check:invariants": "tsx --env-file=.env src/db/check-invariants.ts"
+    "check:invariants": "tsx --env-file=.env src/db/check-invariants.ts",
+    "load:seed": "tsx load/seed.ts",
+    "load": "load/run.sh"
   },
   "dependencies": {
     "argon2": "^0.45.3",

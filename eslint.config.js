@@ -31,5 +31,19 @@ export default tseslint.config(
     files: ['**/*.js'],
     ...tseslint.configs.disableTypeChecked,
   },
+  {
+    // k6 scripts run inside k6 (Go + a JS runtime), not Node: these are its globals.
+    files: ['load/**/*.js'],
+    languageOptions: {
+      globals: {
+        __ENV: 'readonly',
+        __VU: 'readonly',
+        __ITER: 'readonly',
+        open: 'readonly',
+        console: 'readonly',
+        crypto: 'readonly',
+      },
+    },
+  },
   prettier,
 );

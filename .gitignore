@@ -4,3 +4,6 @@ coverage/
 .env
 *.log
 .DS_Store
+
+# Load-test seed output (tokens for the throwaway load database)
+load/.data/
