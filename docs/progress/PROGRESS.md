@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 8 (Observability and load). PR 8a merged (PR #9, CI green). PR 8b (seat-map cache, ADR-015) in progress on `feat/seat-map-cache`.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 8 (Observability and load). PR 8a merged (PR #9, CI green). PR 8b (seat-map cache, ADR-015) built on `feat/seat-map-cache`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
 
 ## Phase overview
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-22
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
-| 8. Observability and load | Metrics, k6, performance report | 🔄 In progress (8b) |
+| 8. Observability and load | Metrics, k6, performance report | 🔄 8b built, awaiting merge |
 | 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
 
 ## Phase details and exit criteria
@@ -119,10 +119,17 @@ Last updated: 2026-12-22
   - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
   - 204/204 tests passing locally. ✅ CI green on PR #9 and `master` (204/204, Docker smoke test passed).
 
-**PR 8b: one bottleneck fixed, and the Redis decision** 🔄
-- [ ] Pick from the baseline candidates (seat-map serialisation is the leading one), measure before and after with the same scenarios
-- [ ] ADR-015: ADR-008's conditions evaluated with numbers
-- **Exit:** a measured before/after for one fix; ADR-008's Redis revisit conditions have been evaluated.
+**PR 8b: one bottleneck fixed, and the Redis decision** 🔄 (built, awaiting merge)
+- [x] Profiled the seat map: the cost is turning 5,000 rows into objects (`node-pg` plus Drizzle, about 10 ms), not `JSON.stringify` (1 ms); `json_agg` rejected (19 ms, and it loads the DB)
+- [x] In-process seat-map response cache (`SEAT_MAP_CACHE_MS`, default 1 s): serialised bytes, single flight, expiry from the start of the rebuild, LRU of 100; one-query visibility check (`isVisible`) on every request; `seatlock_seat_map_cache_total` metric
+- [x] A/B measurement on a quiet machine (`master` / cache off / cache on); load average recorded before every run
+- [x] ADR-015: ADR-008's conditions evaluated, Redis not adopted; the baseline report corrected
+- **Exit:** ✅ A measured before/after for one fix: NFR-4 went from 40/s (`master`, 2 of 2) to 640/s (cache on, 3 of 3), and the p95 at 320/s is 2.8 ms. Postgres built the map about once a second at 640/s.
+  - ✅ No ticket-drop regression (p95 about 6 ms, 3 of 3; invariants held).
+  - ✅ ADR-008's Redis conditions evaluated (ADR-015).
+  - **Mutation-tested:** no single flight → 50 rebuilds instead of 1; expiry from the end of the rebuild → the staleness test fails; visibility checked only on rebuild → a draft map leaked.
+  - 214/214 tests passing locally.
+- **Phase 8 exit:** pending CI on PR 8b.
 
 ### Phase 9: Showcase
 - [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
@@ -133,7 +140,9 @@ Last updated: 2026-12-22
 - JWTs cannot be revoked before expiry (ADR-007).
 - A payment stuck in `unknown` blocks that user from a new hold on that event until reconciliation (PRD FR-8).
 - Performance numbers are from one laptop shared by the load generator, API and database (`docs/performance/baseline.md`). Comparable across changes, not a production capacity claim.
-- The seat map caps at about 20–30 reads/s on that laptop (NFR-4); under overload, requests queue for the 10 pooled connections. PR 8b addresses one of these.
+- Seat maps may be up to 1 s stale per API instance (FR-5, ADR-015). The cached seat map caps at about 640 reads/s on one instance on the laptop, set by writing 800 KB per response; a compact format or more instances are the next steps.
+- Under overload, requests queue for the 10 pooled connections (baseline). The pool size has not been tuned.
+- The 8a baseline numbers are pessimistic (the machine was busy); the 8b A/B numbers supersede them.
 - Order polling has no back-off hint; under overload, polls multiply (baseline funnel at 40/s).
 - The simulated gateway delivers webhooks one at a time; a real gateway would deliver in parallel.
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
