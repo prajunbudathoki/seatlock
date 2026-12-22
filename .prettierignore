@@ -4,3 +4,5 @@ node_modules
 package-lock.json
 # Prose is formatted by hand; Prettier only formats code and config.
 *.md
+# Raw load-test output, kept exactly as generated
+docs/performance/results

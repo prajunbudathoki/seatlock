@@ -1,0 +1,116 @@
+{
+  "label": "baseline-seat-map-30",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 5000
+      }
+    ],
+    "holds": [],
+    "orders": [],
+    "payments": [],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 1951,
+      "total_ms": 10314.3,
+      "mean_ms": 5.287,
+      "pct": 84.5,
+      "rows": 9755000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 1951,
+      "total_ms": 1786.1,
+      "mean_ms": 0.915,
+      "pct": 14.6,
+      "rows": 1951,
+      "query": "select (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END), count(*)::int from \"event_seats\" where \"event_seats\".\"event_i"
+    },
+    {
+      "calls": 1951,
+      "total_ms": 57.2,
+      "mean_ms": 0.029,
+      "pct": 0.5,
+      "rows": 1951,
+      "query": "select \"events\".\"id\", \"events\".\"name\", \"events\".\"starts_at\", \"events\".\"timezone\", \"events\".\"status\", \"venues\".\"id\", \"venues\".\"name\", \"events\".\"description\", \"ev"
+    },
+    {
+      "calls": 1951,
+      "total_ms": 45.9,
+      "mean_ms": 0.024,
+      "pct": 0.4,
+      "rows": 5853,
+      "query": "select \"id\", \"name\", \"price_cents\", \"currency\" from \"price_tiers\" where \"price_tiers\".\"event_id\" = $1 order by \"price_tiers\".\"price_cents\" asc, \"price_tiers\".\"n"
+    },
+    {
+      "calls": 1,
+      "total_ms": 1.5,
+      "mean_ms": 1.494,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT CASE WHEN status = $1 AND held_until <= now() THEN $2 ELSE status::text END AS status, count(*)::int AS n FROM event_seats GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 3,
+      "total_ms": 0.2,
+      "mean_ms": 0.055,
+      "pct": 0,
+      "rows": 0,
+      "query": "WITH expired AS ( SELECT id FROM event_seats WHERE status = $2 AND held_until <= now() ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED ) UPDATE event_seats s SET st"
+    },
+    {
+      "calls": 15,
+      "total_ms": 0.2,
+      "mean_ms": 0.011,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM payments WHERE status IN ($1 /*, ... */) GROUP BY status"
+    },
+    {
+      "calls": 15,
+      "total_ms": 0.1,
+      "mean_ms": 0.008,
+      "pct": 0,
+      "rows": 15,
+      "query": "SELECT coalesce(max(reconcile_attempts), $1)::int AS max FROM payments WHERE status IN ($2 /*, ... */)"
+    },
+    {
+      "calls": 15,
+      "total_ms": 0.1,
+      "mean_ms": 0.008,
+      "pct": 0,
+      "rows": 15,
+      "query": "SELECT $1"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.1,
+      "mean_ms": 0.108,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_statements_reset()"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0,
+      "mean_ms": 0.05,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM holds GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0,
+      "mean_ms": 0.041,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_reset()"
+    }
+  ]
+}

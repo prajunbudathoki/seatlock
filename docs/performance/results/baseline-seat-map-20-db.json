@@ -1,0 +1,116 @@
+{
+  "label": "baseline-seat-map-20",
+  "violations": [],
+  "outcome": {
+    "seats": [
+      {
+        "status": "available",
+        "n": 5000
+      }
+    ],
+    "holds": [],
+    "orders": [],
+    "payments": [],
+    "deadlocks": {
+      "n": 0
+    }
+  },
+  "topQueries": [
+    {
+      "calls": 1353,
+      "total_ms": 8339.2,
+      "mean_ms": 6.164,
+      "pct": 85.3,
+      "rows": 6765000,
+      "query": "select \"id\", \"section\", \"row\", \"number\", \"price_tier_id\", (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END) from \"event"
+    },
+    {
+      "calls": 1353,
+      "total_ms": 1355.6,
+      "mean_ms": 1.002,
+      "pct": 13.9,
+      "rows": 1353,
+      "query": "select (CASE WHEN \"status\" = $2 AND \"held_until\" <= now() THEN $3::seat_status ELSE \"status\" END), count(*)::int from \"event_seats\" where \"event_seats\".\"event_i"
+    },
+    {
+      "calls": 1353,
+      "total_ms": 43.1,
+      "mean_ms": 0.032,
+      "pct": 0.4,
+      "rows": 1353,
+      "query": "select \"events\".\"id\", \"events\".\"name\", \"events\".\"starts_at\", \"events\".\"timezone\", \"events\".\"status\", \"venues\".\"id\", \"venues\".\"name\", \"events\".\"description\", \"ev"
+    },
+    {
+      "calls": 1353,
+      "total_ms": 35.8,
+      "mean_ms": 0.026,
+      "pct": 0.4,
+      "rows": 4059,
+      "query": "select \"id\", \"name\", \"price_cents\", \"currency\" from \"price_tiers\" where \"price_tiers\".\"event_id\" = $1 order by \"price_tiers\".\"price_cents\" asc, \"price_tiers\".\"n"
+    },
+    {
+      "calls": 1,
+      "total_ms": 6.8,
+      "mean_ms": 6.842,
+      "pct": 0.1,
+      "rows": 1,
+      "query": "SELECT CASE WHEN status = $1 AND held_until <= now() THEN $2 ELSE status::text END AS status, count(*)::int AS n FROM event_seats GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.2,
+      "mean_ms": 0.244,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_statements_reset()"
+    },
+    {
+      "calls": 16,
+      "total_ms": 0.2,
+      "mean_ms": 0.014,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM payments WHERE status IN ($1 /*, ... */) GROUP BY status"
+    },
+    {
+      "calls": 16,
+      "total_ms": 0.2,
+      "mean_ms": 0.013,
+      "pct": 0,
+      "rows": 16,
+      "query": "SELECT coalesce(max(reconcile_attempts), $1)::int AS max FROM payments WHERE status IN ($2 /*, ... */)"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.2,
+      "mean_ms": 0.154,
+      "pct": 0,
+      "rows": 0,
+      "query": "SELECT status, count(*)::int AS n FROM holds GROUP BY 1 ORDER BY 1"
+    },
+    {
+      "calls": 14,
+      "total_ms": 0.1,
+      "mean_ms": 0.009,
+      "pct": 0,
+      "rows": 14,
+      "query": "SELECT $1"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.1,
+      "mean_ms": 0.13,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT pg_stat_reset()"
+    },
+    {
+      "calls": 1,
+      "total_ms": 0.1,
+      "mean_ms": 0.127,
+      "pct": 0,
+      "rows": 1,
+      "query": "SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()"
+    }
+  ]
+}
