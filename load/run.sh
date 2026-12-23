@@ -6,7 +6,8 @@
 #   load/run.sh seat-map baseline-seat-map-50 -e RATE=50
 #
 # Prerequisite: the stack running on the load database:
-#   SEATLOCK_DB=seatlock_load docker compose up -d --build api
+#   SEATLOCK_DB=seatlock_load RATE_LIMITS_ENABLED=false docker compose up -d --build api
+# (rate limits off: every k6 user comes from the same IP, ADR-016)
 # Raw results land in docs/performance/results/<label>.json and <label>-db.json.
 set -euo pipefail
 cd "$(dirname "$0")/.."

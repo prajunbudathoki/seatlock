@@ -56,6 +56,8 @@ services:
       METRICS_PORT: 9464
       # Seat-map cache (ADR-015). SEAT_MAP_CACHE_MS=0 turns it off, e.g. for before/after runs.
       SEAT_MAP_CACHE_MS: ${SEAT_MAP_CACHE_MS:-1000}
+      # Rate limits (ADR-016). Load tests set RATE_LIMITS_ENABLED=false: every k6 user shares one IP.
+      RATE_LIMITS_ENABLED: ${RATE_LIMITS_ENABLED:-true}
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:

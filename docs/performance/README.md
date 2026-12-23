@@ -26,7 +26,7 @@ The API uses a separate database, `seatlock_load`, which is wiped before every r
 
 ```sh
 # 1. The stack on the load database. Add --profile observability for Prometheus + Grafana.
-SEATLOCK_DB=seatlock_load docker compose --profile observability up -d --build
+SEATLOCK_DB=seatlock_load RATE_LIMITS_ENABLED=false docker compose --profile observability up -d --build
 
 # 2. One run. The label names the result files.
 load/run.sh seat-map    my-seat-map-run    -e RATE=20
