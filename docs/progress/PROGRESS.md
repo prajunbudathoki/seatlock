@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 8 (Observability and load). PR 8a merged (PR #9, CI green). PR 8b (seat-map cache, ADR-015) built on `feat/seat-map-cache`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 9 (Showcase). PR 9a (rate limits, admin view of unresolved payments) in progress on `feat/rate-limits`.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -16,8 +16,8 @@ Last updated: 2026-12-22
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
-| 8. Observability and load | Metrics, k6, performance report | 🔄 8b built, awaiting merge |
-| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
+| 8. Observability and load | Metrics, k6, performance report | ✅ Done |
+| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | 🔄 In progress (9a) |
 
 ## Phase details and exit criteria
 
@@ -104,7 +104,7 @@ Last updated: 2026-12-22
 - **Exit:** ✅ PRD §11 #6: timeout, lost webhook, crash after commit, outage during checkout, outage during reconciliation, and failed refund scenarios all end `confirmed`, `failed`, or `cancelled` + `refunded`. ✅ 20-buyer mixed scenario (dropped/duplicated/shuffled webhooks, expiries, grabbers): 0 unresolved, no `pending_payment` orders, gateway captures = our succeeded payments, invariants hold. ✅ Reconciler vs webhook, 10 runs: confirmed once each. ✅ Two reconcilers at once: no duplicated work (10 `getCharge` calls for 10 payments). ✅ Real server: a `sim_no_webhook` order was confirmed by the reconciler alone. **Mutation-tested:** a timeout recorded as `failed` → 9/16 tests fail, and with a lost webhook the gateway kept money for a failed order with nothing left to notice; resubmit with a new key → double charge; no lease → 19 `getCharge` calls instead of 10, final state still correct. 197/197 tests passing locally.
 - **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
-### Phase 8: Observability and load
+### Phase 8: Observability and load ✅
 **PR 8a: instruments and baseline** ✅
 - [x] Prometheus metrics (`prom-client`, one registry per app): HTTP latency by route template, hold outcomes, seat-claim time, retries, lock timeouts, payment outcomes, reconciler actions; scrape-time gauges for the pool and unresolved payments; served on a separate internal port
 - [x] `pg_stat_statements` in the compose `db`; separate `seatlock_load` database
@@ -119,7 +119,7 @@ Last updated: 2026-12-22
   - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
   - 204/204 tests passing locally. ✅ CI green on PR #9 and `master` (204/204, Docker smoke test passed).
 
-**PR 8b: one bottleneck fixed, and the Redis decision** 🔄 (built, awaiting merge)
+**PR 8b: one bottleneck fixed, and the Redis decision** ✅
 - [x] Profiled the seat map: the cost is turning 5,000 rows into objects (`node-pg` plus Drizzle, about 10 ms), not `JSON.stringify` (1 ms); `json_agg` rejected (19 ms, and it loads the DB)
 - [x] In-process seat-map response cache (`SEAT_MAP_CACHE_MS`, default 1 s): serialised bytes, single flight, expiry from the start of the rebuild, LRU of 100; one-query visibility check (`isVisible`) on every request; `seatlock_seat_map_cache_total` metric
 - [x] A/B measurement on a quiet machine (`master` / cache off / cache on); load average recorded before every run
@@ -129,7 +129,7 @@ Last updated: 2026-12-22
   - ✅ ADR-008's Redis conditions evaluated (ADR-015).
   - **Mutation-tested:** no single flight → 50 rebuilds instead of 1; expiry from the end of the rebuild → the staleness test fails; visibility checked only on rebuild → a draft map leaked.
   - 214/214 tests passing locally.
-- **Phase 8 exit:** pending CI on PR 8b.
+- **Phase 8 exit:** ✅ CI green on PR #10 and `master` (214/214, Docker smoke test passed). PRD §11 #8 is proven: a measured report with p50/p95/p99 and throughput on a stated machine, one bottleneck fixed with before and after numbers, and ADR-008's Redis conditions evaluated (ADR-015).
 
 ### Phase 9: Showcase
 - [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
