@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AppError } from '../../http/errors.js';
 import { authenticate, requireAuth } from '../../http/middleware/authenticate.js';
+import type { RateLimits } from '../../http/middleware/rate-limit.js';
 import type { UsersRepository } from '../users/users.repository.js';
 import { loginBody, registerBody } from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
@@ -14,15 +15,16 @@ export function authRouter(deps: {
   auth: AuthService;
   tokens: TokenService;
   users: UsersRepository;
+  limits: RateLimits;
 }): Router {
   const router = Router();
 
-  router.post('/auth/register', async (req, res) => {
+  router.post('/auth/register', ...deps.limits.register, async (req, res) => {
     const user = await deps.auth.register(registerBody.parse(req.body));
     res.status(201).json({ user });
   });
 
-  router.post('/auth/login', async (req, res) => {
+  router.post('/auth/login', ...deps.limits.login, async (req, res) => {
     const { accessToken, expiresIn } = await deps.auth.login(loginBody.parse(req.body));
     res.json({ accessToken, tokenType: 'Bearer', expiresIn });
   });

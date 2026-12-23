@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 8 (Observability and load). PR 8a merged (PR #9, CI green). PR 8b (seat-map cache, ADR-015) built on `feat/seat-map-cache`, awaiting PR and CI.** Phase 7 is complete (PRs #7 and #8, CI green). Phase 6 is complete (PR #6, CI green). Phase 5 is complete (PR #5, CI green). Phase 4 is complete (PR #4, CI green). Phase 2 is complete (PR #2, CI green).
+**Current phase: Phase 9 (Showcase). PR 9a (rate limits, admin view of unresolved payments) in progress on `feat/rate-limits`.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -16,8 +16,8 @@ Last updated: 2026-12-22
 | 5. Expiry | Read-time validity, release, cleanup job | ✅ Done |
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
-| 8. Observability and load | Metrics, k6, performance report | 🔄 8b built, awaiting merge |
-| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ⬜ |
+| 8. Observability and load | Metrics, k6, performance report | ✅ Done |
+| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | 🔄 In progress (9a) |
 
 ## Phase details and exit criteria
 
@@ -104,7 +104,7 @@ Last updated: 2026-12-22
 - **Exit:** ✅ PRD §11 #6: timeout, lost webhook, crash after commit, outage during checkout, outage during reconciliation, and failed refund scenarios all end `confirmed`, `failed`, or `cancelled` + `refunded`. ✅ 20-buyer mixed scenario (dropped/duplicated/shuffled webhooks, expiries, grabbers): 0 unresolved, no `pending_payment` orders, gateway captures = our succeeded payments, invariants hold. ✅ Reconciler vs webhook, 10 runs: confirmed once each. ✅ Two reconcilers at once: no duplicated work (10 `getCharge` calls for 10 payments). ✅ Real server: a `sim_no_webhook` order was confirmed by the reconciler alone. **Mutation-tested:** a timeout recorded as `failed` → 9/16 tests fail, and with a lost webhook the gateway kept money for a failed order with nothing left to notice; resubmit with a new key → double charge; no lease → 19 `getCharge` calls instead of 10, final state still correct. 197/197 tests passing locally.
 - **Phase 7 exit:** ✅ CI green on PR #8 and `master` (197/197, Docker smoke test passed; the 20-buyer mixed scenario on CI gave the same outcome as locally: 10 confirmed, 8 failed, 2 cancelled + refunded). PRD §11 #5, #6 and #7 are proven.
 
-### Phase 8: Observability and load
+### Phase 8: Observability and load ✅
 **PR 8a: instruments and baseline** ✅
 - [x] Prometheus metrics (`prom-client`, one registry per app): HTTP latency by route template, hold outcomes, seat-claim time, retries, lock timeouts, payment outcomes, reconciler actions; scrape-time gauges for the pool and unresolved payments; served on a separate internal port
 - [x] `pg_stat_statements` in the compose `db`; separate `seatlock_load` database
@@ -119,7 +119,7 @@ Last updated: 2026-12-22
   - ✅ The metrics tests caught a real bug: route labels lost their `/v1` prefix on error responses.
   - 204/204 tests passing locally. ✅ CI green on PR #9 and `master` (204/204, Docker smoke test passed).
 
-**PR 8b: one bottleneck fixed, and the Redis decision** 🔄 (built, awaiting merge)
+**PR 8b: one bottleneck fixed, and the Redis decision** ✅
 - [x] Profiled the seat map: the cost is turning 5,000 rows into objects (`node-pg` plus Drizzle, about 10 ms), not `JSON.stringify` (1 ms); `json_agg` rejected (19 ms, and it loads the DB)
 - [x] In-process seat-map response cache (`SEAT_MAP_CACHE_MS`, default 1 s): serialised bytes, single flight, expiry from the start of the rebuild, LRU of 100; one-query visibility check (`isVisible`) on every request; `seatlock_seat_map_cache_total` metric
 - [x] A/B measurement on a quiet machine (`master` / cache off / cache on); load average recorded before every run
@@ -129,11 +129,22 @@ Last updated: 2026-12-22
   - ✅ ADR-008's Redis conditions evaluated (ADR-015).
   - **Mutation-tested:** no single flight → 50 rebuilds instead of 1; expiry from the end of the rebuild → the staleness test fails; visibility checked only on rebuild → a draft map leaked.
   - 214/214 tests passing locally.
-- **Phase 8 exit:** pending CI on PR 8b.
+- **Phase 8 exit:** ✅ CI green on PR #10 and `master` (214/214, Docker smoke test passed). PRD §11 #8 is proven: a measured report with p50/p95/p99 and throughput on a stated machine, one bottleneck fixed with before and after numbers, and ADR-008's Redis conditions evaluated (ADR-015).
 
 ### Phase 9: Showcase
-- [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
-- **Exit:** a stranger can run and verify the guarantees in about 15 minutes.
+**PR 9a: rate limits and a minimal admin** 🔄
+- [x] In-process token bucket (`src/lib/token-bucket.ts`): lazy refill, no window boundary, at most 100,000 keys (LRU)
+- [x] Five policies (`src/http/middleware/rate-limit.ts`): `auth-ip`, `login` (IP + email), `holds-user`, `holds-ip`, `checkout-user`; 429 Problem Details with `Retry-After` and `RateLimit-*` headers; `seatlock_rate_limited_total{policy}`; all limits configurable, `RATE_LIMITS_ENABLED=false` for tests and load tests
+- [x] `TRUST_PROXY_HOPS` (default 0): `X-Forwarded-For` is ignored unless a proxy is declared
+- [x] `npm run admin:promote -- <email>`: the only way to create an admin (PRD §3)
+- [x] `GET /v1/admin/payments`: payments without a final outcome, across all users, from an explicit admin query (ADR-009)
+- [x] ADR-016; PRD §2, §3, §7 and §13 updated
+- **Exit (so far):** ✅ 7 unit tests for the bucket's maths with a fake clock (burst, continuous refill, no fixed-window boundary, cap, per-key, reset time, LRU). ✅ 11 integration tests: each policy refuses at its limit with the right headers; a victim is not locked out by an attacker exhausting their login budget; forged `X-Forwarded-For` is ignored by default. ✅ 6 admin tests: 401/403 for non-admins, a stale pre-promotion token still gets 403, the API cannot grant admin, a stuck payment is listed and its order opened.
+  - **Mutation-tested:** trusting `X-Forwarded-For` blindly → the spoofing test fails; keying login by email alone → the victim-lockout test fails; removing the limiters from the login route → 7 of 11 fail; removing `requireRole('admin')` → 2 admin tests fail.
+  - 238/238 tests passing locally.
+
+**PR 9b (next):** OpenAPI document generated from the Zod schemas; `npm run proof`; failure-mode table; README polish.
+- **Phase exit:** a stranger can run and verify the guarantees in about 15 minutes.
 
 ## Known limitations
 
@@ -148,13 +159,12 @@ Last updated: 2026-12-22
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
 - Test files run sequentially (shared database). The full suite takes about 2 minutes locally (127 s for 197 tests). The reconciliation file accounts for about 15 s of that; the rest has not been profiled. Look at it before it slows CI further.
-- No admin creation path yet (by design, until Phase 9).
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
 - The simulated gateway keeps charges in memory: a restart forgets them, and the reconciler then resubmits old payments (window open) or fails them (window closed).
 - A payment the gateway keeps reporting `pending` is retried hourly forever; nothing alerts on a high `reconcile_attempts` yet (Phase 8).
-- Reconciliation anomalies (e.g. a refund pending with no charge) are only logged at error level; there is no admin view for them.
+- Reconciliation anomalies (e.g. a refund pending with no charge) are logged at error level; the payment shows up in `GET /v1/admin/payments` while it is unresolved.
 - The reconciler runs in every API instance. Leases keep instances from repeating each other's work, but each instance still polls.
 - `GET /v1/orders` is capped at 100, not paginated.
 - An idempotent replay returns the response as it was, even if the order has since changed (by design, ADR-012).
@@ -163,5 +173,8 @@ Last updated: 2026-12-22
 - Hold creation locks the user's own stale hold rows before seats, the one exception to ADR-011's lock order. A same-user, same-millisecond release + create could deadlock; Postgres detects it and the transaction retries.
 - Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
 - The test suite now takes about 110 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s; checkout races about 15 s).
-- No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
+- Rate limits are per API instance and reset on restart (ADR-016). With N instances the real limit is N times the configured one.
+- Users behind one NAT address (a campus, an office) share the per-IP budgets (`auth-ip` 30/min, `holds-ip` 60/min).
+- Many IPs (a botnet) can still guess passwords slowly. General flood protection belongs at the edge and is out of scope.
+- Admins can list stuck payments but cannot resolve them through the API; that is still done by hand.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

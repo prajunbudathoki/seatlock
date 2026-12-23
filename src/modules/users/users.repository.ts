@@ -48,6 +48,20 @@ export function createUsersRepository(db: Database) {
       return row;
     },
 
+    /**
+     * Makes an existing user an admin. Operator-only: called by `npm run admin:promote`, never by
+     * any route (PRD §3: admin can never be granted through the API). The user's current token
+     * still carries the old role until it expires (ADR-007); they must log in again.
+     */
+    async promoteToAdmin(email: string): Promise<User | undefined> {
+      const [user] = await db.orm
+        .update(users)
+        .set({ role: 'admin' })
+        .where(eq(users.email, email.trim().toLowerCase()))
+        .returning(publicColumns);
+      return user;
+    },
+
     async findById(id: string): Promise<User | undefined> {
       const [user] = await db.orm
         .select(publicColumns)

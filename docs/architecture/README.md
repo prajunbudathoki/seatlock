@@ -21,6 +21,7 @@ src/
   config/env.ts          Environment variables, validated with Zod at startup
   lib/logger.ts          pino logger (JSON in production, pretty in development)
   lib/periodic.ts        startPeriodic: one loop for every background job (no overlap, errors logged, stop() waits)
+  lib/token-bucket.ts    In-process token-bucket limiter (ADR-016)
   lib/metrics.ts         Prometheus metrics (one registry per app), HTTP metrics middleware, /metrics server
   db/
     client.ts            pg connection pool + Drizzle instance; Transaction type
@@ -33,7 +34,7 @@ src/
   http/
     app.ts               createApp(deps): builds the Express app without listening
     errors.ts            AppError and the RFC 9457 problem format
-    middleware/          Request ID + logging, error handler, 404 handler, authenticate/requireRole
+    middleware/          Request ID + logging, error handler, 404 handler, authenticate/requireRole, rate limits
   modules/
     health/              GET /health
     users/               users repository (the only code that touches the users table)
@@ -42,6 +43,7 @@ src/
     events/              event create/edit/publish, public listing (cursor), seat map
     seats/               effectiveSeatStatus: the single definition of seat availability
     holds/               seat claiming (row locks; conditional update as the measured alternative), holds API
+    admin/               GET /v1/admin/payments (admins only)
 drizzle/                 Generated SQL migrations (committed, reviewed)
 test/
   unit/                  No database needed
@@ -240,6 +242,12 @@ reconciler, every RECONCILE_INTERVAL_MS:
 **Local observability:** `docker compose --profile observability up` adds Prometheus (scraping every 5 s) and Grafana, with a pre-built dashboard (`docker/grafana/dashboards/seatlock.json`). Both are bound to 127.0.0.1.
 
 **Load tests:** k6 scenarios in `load/`, run against the compose stack on a separate `seatlock_load` database, with `pg_stat_statements` enabled in the `db` service. See [docs/performance](../performance/README.md) and the [baseline report](../performance/baseline.md).
+
+### Rate limits and admin (Phase 9a, ADR-016)
+
+**Rate limits** (`src/http/middleware/rate-limit.ts`): route middleware, not global. Login, register, hold creation and checkout each get a chain of token-bucket policies, keyed by IP, IP + email, or user id. A refusal is a 429 Problem Details with `Retry-After` and `RateLimit-*` headers, logged and counted. Buckets live in process (one instance, ADR-008), so a restart resets them. The client IP is the socket address unless `TRUST_PROXY_HOPS` declares proxies. Tests and load tests run with `RATE_LIMITS_ENABLED=false`.
+
+**Admin:** created only by `npm run admin:promote -- <email>` (`scripts/promote-admin.ts`). `GET /v1/admin/payments` lists payments without a final outcome, from `listUnresolvedForAdmin`, an explicit admin query (ADR-009). From there, `GET /v1/orders/:id` lets an admin open any order.
 
 ### Health check
 

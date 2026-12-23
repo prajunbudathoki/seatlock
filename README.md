@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phases 0–7 complete. Phase 8 (observability and load testing): metrics, k6 scenarios and a baseline merged; a measured seat-map cache and the Redis decision (ADR-015) in PR 8b. Phase 9 (showcase) next. Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phases 0–7 complete. Phase 8 (observability and load testing): metrics, k6 scenarios and a baseline merged; a measured seat-map cache and the Redis decision (ADR-015) in PR 8b. Phase 9 (showcase) in progress: rate limits and a minimal admin (PR 9a). Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
 
 ## Documentation
 
@@ -65,6 +65,9 @@ npm test
 | POST | `/v1/holds/:id/checkout` | Bearer (owner), `Idempotency-Key` required | Body `{"paymentToken": "sim_ok"}`. Other simulated tokens: `sim_decline`, `sim_timeout` (charged, but the answer comes too late), `sim_timeout_decline`, `sim_no_webhook` (charged, webhook never sent; the reconciler finds it). Turns your hold into an order and starts the payment; seats are kept for the payment window (15 min). Poll the order for the outcome |
 | POST | `/v1/webhooks/payments` | HMAC signature (`SeatLock-Signature`) | Payment outcomes from the (simulated) gateway |
 | GET | `/v1/orders`, `/v1/orders/:id` | Bearer (owner, or admin for one order) | Your orders, with the prices you were charged |
+| GET | `/v1/admin/payments` | Bearer (admin) | Payments without a final outcome, oldest first (`?status=initiated\|unknown\|refund_pending&limit=`) |
+
+Login, registration, hold creation and checkout are rate-limited per IP and per user (429 with `Retry-After`; [ADR-016](docs/decisions/016-rate-limits-and-admin.md)). Admins are created by an operator, never through the API: `npm run admin:promote -- <email>`, then log in again.
 
 `POST /v1/events/:id/holds` and checkout accept an `Idempotency-Key` header (a UUID). Send the same key when retrying and you get the original response back, marked `Idempotent-Replayed: true`, instead of a duplicate.
 
@@ -96,6 +99,7 @@ npm run bench:holds                                          # row locks vs cond
 | `npm run build` / `start` | Compile to `dist/` and run it |
 | `npm run db:generate` | Create a migration from schema changes in `src/db/schema` |
 | `npm run db:migrate` | Apply pending migrations to the database in `.env` |
+| `npm run admin:promote -- <email>` | Make an existing user an admin (database in `.env`); they must log in again |
 | `npm run check:invariants` | Check the database in `.env` for double-booking (read-only) |
 | `npm run bench:holds` | Benchmark seat-claim strategies (uses the test database) |
 | `npm run load:seed` / `load/run.sh` | Load-test seed and runner (k6 in Docker, see [docs/performance](docs/performance/README.md)) |
