@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "bench:holds": "tsx scripts/bench-holds.ts",
     "check:invariants": "tsx --env-file=.env src/db/check-invariants.ts",
+    "proof": "tsx scripts/proof.ts",
     "admin:promote": "tsx --env-file=.env scripts/promote-admin.ts",
     "load:seed": "tsx load/seed.ts",
     "load": "load/run.sh"
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@seriousme/openapi-schema-validator": "2.12.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",

@@ -184,7 +184,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 - Money is an **integer number of cents** with a `currency` field (USD only in the MVP).
 - Timestamps are ISO 8601 in UTC. Events store their local time zone separately for display.
 - Every request gets a request ID, which is returned in the `X-Request-Id` header and included in every log line.
-- The API is described by an OpenAPI document (Phase 9).
+- The API is described by an OpenAPI 3.1 document, served at `GET /openapi.json` and generated from the request validation schemas (ADR-017).
 
 ### Initial endpoint sketch
 
@@ -272,7 +272,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 | 6 | Late or unknown payments end consistently | Payment-after-expiry and timeout tests end in `confirmed`, or in `cancelled` + `refunded`. Nothing is stuck. Proven in `reconciliation.test.ts`: timeouts, lost webhooks, crashes after commit, outages, and failed refunds all settle. A 20-buyer mixed scenario ends with 0 unresolved payments, and the gateway's captured charges equal our `succeeded` payments (no money kept without a booking or a refund, NFR-2). |
 | 7 | Duplicate webhooks are harmless | The same webhook delivered 5 times gives one state change. |
 | 8 | Measured performance | k6 report with p50/p95/p99 and throughput on stated hardware. `docs/performance/baseline.md` (8a) and `docs/performance/seat-map-cache.md` (8b). On a quiet 4-core laptop shared with the load generator: NFR-3 holds at a 100 customers/s ticket drop (3 of 3 runs, p95 about 6 ms). NFR-4 holds at 640 seat-map reads/s with the 1 s cache (3 of 3), against 40/s without it. |
-| 9 | Reproducible environment | `docker compose up` from a fresh clone. CI runs the full suite on every push. |
+| 9 | Reproducible environment | `docker compose up` from a fresh clone. CI runs the full suite on every push. `npm run proof` runs the tests behind #1–#7 and prints a scoreboard. |
 
 ## 12. Out of scope (MVP)
 

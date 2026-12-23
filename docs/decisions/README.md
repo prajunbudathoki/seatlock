@@ -20,6 +20,7 @@ An ADR records one significant decision: the problem, what we chose, what we rej
 | [014](014-payment-reconciliation.md) | Payment uncertainty: timeouts become `unknown`, and a leased reconciler asks the gateway | Accepted |
 | [015](015-seat-map-cache-and-redis.md) | Cache seat-map responses in process for 1 second; Redis still not needed | Accepted (evaluates 008) |
 | [016](016-rate-limits-and-admin.md) | In-process token-bucket rate limits on the abusable endpoints; a minimal, operator-created admin | Accepted |
+| [017](017-openapi-from-zod.md) | Generate the OpenAPI document from the Zod schemas, and hold it to the running API with tests | Accepted |
 
 ## Template
 

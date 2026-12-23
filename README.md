@@ -2,12 +2,56 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phases 0–7 complete. Phase 8 (observability and load testing): metrics, k6 scenarios and a baseline merged; a measured seat-map cache and the Redis decision (ADR-015) in PR 8b. Phase 9 (showcase) in progress: rate limits and a minimal admin (PR 9a). Features arrive phase by phase. See [progress](docs/progress/PROGRESS.md).
+> **Status:** Phases 0–8 complete. Phase 9 (showcase) in progress: rate limits and a minimal admin are merged; the OpenAPI document, `npm run proof` and the failure-mode table are in review. See [progress](docs/progress/PROGRESS.md).
+
+## Verify it yourself
+
+You need Docker with Compose and Node.js 24+. About five minutes, most of it the tests:
+
+```sh
+git clone https://github.com/prajunbudathoki/seatlock.git && cd seatlock
+npm ci
+docker compose up -d db      # Postgres, with the seatlock_test database
+npm run proof
+```
+
+`npm run proof` runs the tests behind each success criterion in the [PRD](docs/PRD.md#11-success-criteria-and-how-each-is-proven) against the real database, with race tests repeated 100 times, and prints a scoreboard:
+
+```
+✅ §11 #1    Two users cannot hold the same seat
+✅ §11 #2    Multi-seat holds never deadlock or partially succeed
+✅ §11 #3    Expired holds release their seats, with no cleanup job
+✅ §11 #4    Repeated checkouts create one order and one payment
+✅ §11 #5    Failed payments never confirm bookings
+✅ §11 #6    Late or unknown payments end consistently; no money kept without a seat
+✅ §11 #7    Duplicate webhooks are harmless
+✅ ADR-016   Abuse is limited without locking victims out
+✅ API docs  The OpenAPI document matches the running API
+
+All guarantees hold. 82 tests in 128 s.
+```
+
+It takes about two minutes on a 4-core laptop; `RACE_RUNS=20 npm run proof` takes about one. `PROOF_VERBOSE=1` lists the tests behind each line. Break something (remove the `.for('update')` in [claim-seats.ts](src/modules/holds/claim-seats.ts)) and four lines turn red.
+
+Then run the API and read its contract:
+
+```sh
+docker compose up --build -d
+curl localhost:3000/openapi.json   # OpenAPI 3.1, generated from the same Zod schemas that validate requests
+```
+
+## How it works
+
+- **Seats** are claimed with `SELECT … FOR UPDATE` in seat-id order inside one transaction: of any number of simultaneous requests for a seat, one wins, and multi-seat requests never deadlock ([ADR-002](docs/decisions/002-seat-locking-strategy.md)).
+- **Holds expire by the database clock**, at read time. A background sweeper only tidies rows; correctness never waits for it ([ADR-003](docs/decisions/003-database-clock.md), [ADR-004](docs/decisions/004-expiry-cleanup-job.md)).
+- **Checkout is idempotent**: the key and the order are written in the same transaction, with `UNIQUE(hold_id)` as a backstop ([ADR-012](docs/decisions/012-idempotency-and-checkout.md)).
+- **Payments are uncertain**, so a timeout becomes `unknown`, not `failed`. A leased reconciler asks the gateway, and every outcome goes through one guarded function, so duplicate and out-of-order webhooks are harmless ([ADR-013](docs/decisions/013-payments-gateway-and-webhooks.md), [ADR-014](docs/decisions/014-payment-reconciliation.md)).
+- **Everything else is allowed to fail.** The seat-map cache, rate limits, jobs and the gateway can all misbehave without a double booking. Every way it can go wrong, with the test that proves it: [failure modes](docs/architecture/failure-modes.md).
 
 ## Documentation
 
 - [Product requirements](docs/PRD.md): domain model, state machines, rules, success criteria
-- [Architecture overview](docs/architecture/README.md)
+- [Architecture overview](docs/architecture/README.md) · [Failure modes](docs/architecture/failure-modes.md)
 - [Architecture decision records](docs/decisions/README.md)
 - [Performance testing](docs/performance/README.md) · [Baseline report](docs/performance/baseline.md) · [Seat-map cache before/after](docs/performance/seat-map-cache.md)
 - [Progress](docs/progress/PROGRESS.md) · [Learning log](docs/learning/LEARNING.md)
@@ -44,15 +88,19 @@ docker compose up -d db
 npm test
 ```
 
-## API so far
+## API
+
+The full contract, with request and response schemas and every error, is served at `GET /openapi.json`. In short:
 
 | Method | Path | Auth | |
 |---|---|---|---|
 | GET | `/health` | none | Liveness and database check |
+| GET | `/openapi.json` | none | The OpenAPI 3.1 document |
 | POST | `/v1/auth/register` | none | `{ email, password, role? }`, role is `customer` (default) or `organizer` |
 | POST | `/v1/auth/login` | none | Returns `{ accessToken, tokenType, expiresIn }` |
 | GET | `/v1/me` | Bearer | The current user |
-| POST, GET | `/v1/venues`, `/v1/venues/:id` | organizer | Create and view your venues (`sections → rows → seats`) |
+| POST, GET | `/v1/venues` | organizer | Create a venue (`sections → rows → seats`); list yours |
+| GET | `/v1/venues/:id` | organizer | One of your venues, with its layout |
 | POST | `/v1/events` | organizer | Create a draft event with price tiers per section |
 | PATCH | `/v1/events/:id` | organizer (owner) | Edit a draft |
 | POST | `/v1/events/:id/publish` | organizer (owner) | Publish (freezes the event) |
@@ -75,8 +123,8 @@ Login, registration, hold creation and checkout are rate-limited per IP and per 
 
 ```sh
 docker compose up -d db
-npm test                                                     # includes the race tests below
-RACE_RUNS=100 npx vitest run test/integration/holds-concurrency.test.ts
+npm run proof                                                # the guarantees, as a scoreboard
+npm test                                                     # everything (about 2 minutes)
 npm run bench:holds                                          # row locks vs conditional update
 ```
 
@@ -95,6 +143,7 @@ npm run bench:holds                                          # row locks vs cond
 |---|---|
 | `npm run dev` | Start the API with reload on change |
 | `npm test` | Run all tests (migrates the test database first) |
+| `npm run proof` | Run the tests behind each PRD success criterion and print a scoreboard |
 | `npm run lint` / `typecheck` / `format` | Code quality checks |
 | `npm run build` / `start` | Compile to `dist/` and run it |
 | `npm run db:generate` | Create a migration from schema changes in `src/db/schema` |

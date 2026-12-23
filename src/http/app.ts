@@ -38,6 +38,7 @@ import { venuesRouter } from '../modules/venues/venues.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createRateLimits, type RateLimitConfig } from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
+import { buildOpenApiDocument } from './openapi/document.js';
 
 export type AppConfig = Pick<
   Config,
@@ -170,6 +171,11 @@ export function createAppWithServices({
 
   // Operational endpoints live outside the versioned API.
   app.use(healthRouter(db));
+  // Built once: the document only depends on configuration.
+  const openApi = buildOpenApiDocument({ maxSeatsPerHold: config.MAX_SEATS_PER_HOLD });
+  app.get('/openapi.json', (_req, res) => {
+    res.json(openApi);
+  });
 
   const v1 = express.Router();
   v1.use(authRouter({ auth, tokens, users, limits }));

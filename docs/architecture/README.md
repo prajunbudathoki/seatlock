@@ -35,6 +35,7 @@ src/
     app.ts               createApp(deps): builds the Express app without listening
     errors.ts            AppError and the RFC 9457 problem format
     middleware/          Request ID + logging, error handler, 404 handler, authenticate/requireRole, rate limits
+    openapi/             Response schemas, the list of operations, and the OpenAPI 3.1 builder (ADR-017)
   modules/
     health/              GET /health
     users/               users repository (the only code that touches the users table)
@@ -248,6 +249,15 @@ reconciler, every RECONCILE_INTERVAL_MS:
 **Rate limits** (`src/http/middleware/rate-limit.ts`): route middleware, not global. Login, register, hold creation and checkout each get a chain of token-bucket policies, keyed by IP, IP + email, or user id. A refusal is a 429 Problem Details with `Retry-After` and `RateLimit-*` headers, logged and counted. Buckets live in process (one instance, ADR-008), so a restart resets them. The client IP is the socket address unless `TRUST_PROXY_HOPS` declares proxies. Tests and load tests run with `RATE_LIMITS_ENABLED=false`.
 
 **Admin:** created only by `npm run admin:promote -- <email>` (`scripts/promote-admin.ts`). `GET /v1/admin/payments` lists payments without a final outcome, from `listUnresolvedForAdmin`, an explicit admin query (ADR-009). From there, `GET /v1/orders/:id` lets an admin open any order.
+
+### API contract (Phase 9b, ADR-017)
+
+`GET /openapi.json` serves an OpenAPI 3.1 document built at startup by `src/http/openapi/document.ts` from:
+- **`operations.ts`:** one entry per route (method, path, auth, roles, idempotency key, rate limiting, body, query, responses).
+- **The request Zod schemas:** the same objects the routes validate with.
+- **`responses.ts`:** strict response schemas, used only by the document and the tests.
+
+`test/integration/openapi.test.ts` checks the document's validity, its route parity with the Express router stack, and every documented success response against a real request. `npm run proof` (`scripts/proof.ts`) runs the tests behind PRD §11 and prints a scoreboard. [Failure modes](failure-modes.md) maps every failure to its protection and its test.
 
 ### Health check
 
