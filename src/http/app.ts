@@ -35,6 +35,7 @@ import { createUsersRepository } from '../modules/users/users.repository.js';
 import { createVenuesRepository } from '../modules/venues/venues.repository.js';
 import { venuesRouter } from '../modules/venues/venues.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { createRateLimits, type RateLimitConfig } from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
 
 export type AppConfig = Pick<
@@ -54,7 +55,9 @@ export type AppConfig = Pick<
   | 'RECONCILE_MAX_BACKOFF_SECONDS'
   | 'RECONCILE_BATCH_SIZE'
   | 'SEAT_MAP_CACHE_MS'
->;
+  | 'TRUST_PROXY_HOPS'
+> &
+  RateLimitConfig;
 
 export interface AppDependencies {
   config: AppConfig;
@@ -140,8 +143,12 @@ export function createAppWithServices({
     metrics,
   });
 
+  const limits = createRateLimits(config, metrics);
+
   const app = express();
   app.disable('x-powered-by');
+  // req.ip: the socket address, unless we run behind proxies we trust (ADR-016).
+  app.set('trust proxy', config.TRUST_PROXY_HOPS);
 
   // Order matters: request ID and logging first, so everything after it can log with the ID.
   app.use(requestLogger(logger));
@@ -164,11 +171,11 @@ export function createAppWithServices({
   app.use(healthRouter(db));
 
   const v1 = express.Router();
-  v1.use(authRouter({ auth, tokens, users }));
+  v1.use(authRouter({ auth, tokens, users, limits }));
   v1.use(venuesRouter({ tokens, venues }));
   v1.use(eventsRouter({ tokens, events }));
-  v1.use(holdsRouter({ tokens, holds, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD }));
-  v1.use(ordersRouter({ tokens, orders }));
+  v1.use(holdsRouter({ tokens, holds, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD, limits }));
+  v1.use(ordersRouter({ tokens, orders, limits }));
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.

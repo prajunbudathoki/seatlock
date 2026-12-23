@@ -58,6 +58,23 @@ const envSchema = z.object({
   SEAT_MAP_CACHE_MS: z.coerce.number().int().min(0).max(60_000).default(1000),
 
   /**
+   * Rate limits (ADR-016): token buckets in memory, per instance, requests per minute per key.
+   * Off in tests and load tests (every k6 user shares one IP), on everywhere else.
+   */
+  RATE_LIMITS_ENABLED: z.stringbool().default(true),
+  RATE_LIMIT_LOGIN_PER_MIN: z.coerce.number().int().min(1).default(5),
+  RATE_LIMIT_AUTH_IP_PER_MIN: z.coerce.number().int().min(1).default(30),
+  RATE_LIMIT_HOLDS_USER_PER_MIN: z.coerce.number().int().min(1).default(20),
+  RATE_LIMIT_HOLDS_IP_PER_MIN: z.coerce.number().int().min(1).default(60),
+  RATE_LIMIT_CHECKOUT_USER_PER_MIN: z.coerce.number().int().min(1).default(20),
+  /**
+   * How many reverse proxies in front of the API may set X-Forwarded-For. 0 (default) ignores the
+   * header: the client IP is the socket's. Set it to exactly the number of proxies you run;
+   * more lets clients forge their IP and dodge per-IP limits.
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+
+  /**
    * Prometheus metrics (NFR-9) on their own port, never the public one. 0 disables. The host
    * defaults to loopback; in Docker it is 0.0.0.0 on the internal network, and the port is not
    * published to the host.

@@ -74,6 +74,13 @@ export function createMetrics() {
       registers,
     }),
 
+    rateLimited: new Counter({
+      name: 'seatlock_rate_limited_total',
+      help: 'Requests refused with 429, by rate-limit policy (ADR-016)',
+      labelNames: ['policy'] as const,
+      registers,
+    }),
+
     seatMapCache: new Counter({
       name: 'seatlock_seat_map_cache_total',
       help: 'Seat-map cache lookups: hit, miss (this request rebuilt it), shared (waited for a rebuild)',
