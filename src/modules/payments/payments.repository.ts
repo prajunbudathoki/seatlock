@@ -37,6 +37,25 @@ export interface DuePayment {
   windowOpen: boolean;
 }
 
+/** A payment that has no final outcome yet, with what an operator needs to look into it. */
+export interface UnresolvedPayment {
+  id: string;
+  orderId: string;
+  userId: string;
+  orderStatus: OrderStatus;
+  status: PaymentStatus;
+  amountCents: number;
+  currency: string;
+  gatewayChargeId: string | null;
+  reconcileAttempts: number;
+  nextReconcileAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export const UNRESOLVED_STATUSES = ['initiated', 'unknown', 'refund_pending'] as const;
+export type UnresolvedStatus = (typeof UNRESOLVED_STATUSES)[number];
+
 export function createPaymentsRepository(
   db: Database,
   config: { reconcileAfterSeconds: number; maxBackoffSeconds: number },
@@ -220,6 +239,36 @@ export function createPaymentsRepository(
     },
 
     /** Records the gateway's charge id the first time we learn it. */
+    /**
+     * ADMIN: payments still without a final outcome, across ALL users, oldest first (the most
+     * overdue). An explicit admin method (ADR-009): the owner-scoped queries are not loosened.
+     */
+    async listUnresolvedForAdmin(opts: {
+      statuses: readonly UnresolvedStatus[];
+      limit: number;
+    }): Promise<UnresolvedPayment[]> {
+      return db.orm
+        .select({
+          id: payments.id,
+          orderId: payments.orderId,
+          userId: orders.userId,
+          orderStatus: orders.status,
+          status: payments.status,
+          amountCents: payments.amountCents,
+          currency: payments.currency,
+          gatewayChargeId: payments.gatewayChargeId,
+          reconcileAttempts: payments.reconcileAttempts,
+          nextReconcileAt: payments.nextReconcileAt,
+          createdAt: payments.createdAt,
+          updatedAt: payments.updatedAt,
+        })
+        .from(payments)
+        .innerJoin(orders, eq(orders.id, payments.orderId))
+        .where(inArray(payments.status, [...opts.statuses]))
+        .orderBy(payments.createdAt, payments.id)
+        .limit(opts.limit);
+    },
+
     async setChargeId(paymentId: string, chargeId: string): Promise<void> {
       await db.orm
         .update(payments)

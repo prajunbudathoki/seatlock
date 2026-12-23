@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "bench:holds": "tsx scripts/bench-holds.ts",
     "check:invariants": "tsx --env-file=.env src/db/check-invariants.ts",
+    "admin:promote": "tsx --env-file=.env scripts/promote-admin.ts",
     "load:seed": "tsx load/seed.ts",
     "load": "load/run.sh"
   },

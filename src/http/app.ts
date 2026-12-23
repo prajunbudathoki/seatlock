@@ -9,6 +9,7 @@ import {
   registerDatabaseGauges,
   type Metrics,
 } from '../lib/metrics.js';
+import { adminRouter } from '../modules/admin/admin.routes.js';
 import { authRouter } from '../modules/auth/auth.routes.js';
 import { createAuthService } from '../modules/auth/auth.service.js';
 import { createTokenService } from '../modules/auth/tokens.js';
@@ -176,6 +177,7 @@ export function createAppWithServices({
   v1.use(eventsRouter({ tokens, events }));
   v1.use(holdsRouter({ tokens, holds, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD, limits }));
   v1.use(ordersRouter({ tokens, orders, limits }));
+  v1.use(adminRouter({ tokens, payments: paymentsRepository }));
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.
