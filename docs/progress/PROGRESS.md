@@ -132,8 +132,19 @@ Last updated: 2026-12-22
 - **Phase 8 exit:** ✅ CI green on PR #10 and `master` (214/214, Docker smoke test passed). PRD §11 #8 is proven: a measured report with p50/p95/p99 and throughput on a stated machine, one bottleneck fixed with before and after numbers, and ADR-008's Redis conditions evaluated (ADR-015).
 
 ### Phase 9: Showcase
-- [ ] Rate limiting; OpenAPI document; README with a one-command proof of the guarantees; failure-mode table
-- **Exit:** a stranger can run and verify the guarantees in about 15 minutes.
+**PR 9a: rate limits and a minimal admin** 🔄
+- [x] In-process token bucket (`src/lib/token-bucket.ts`): lazy refill, no window boundary, at most 100,000 keys (LRU)
+- [x] Five policies (`src/http/middleware/rate-limit.ts`): `auth-ip`, `login` (IP + email), `holds-user`, `holds-ip`, `checkout-user`; 429 Problem Details with `Retry-After` and `RateLimit-*` headers; `seatlock_rate_limited_total{policy}`; all limits configurable, `RATE_LIMITS_ENABLED=false` for tests and load tests
+- [x] `TRUST_PROXY_HOPS` (default 0): `X-Forwarded-For` is ignored unless a proxy is declared
+- [x] `npm run admin:promote -- <email>`: the only way to create an admin (PRD §3)
+- [x] `GET /v1/admin/payments`: payments without a final outcome, across all users, from an explicit admin query (ADR-009)
+- [x] ADR-016; PRD §2, §3, §7 and §13 updated
+- **Exit (so far):** ✅ 7 unit tests for the bucket's maths with a fake clock (burst, continuous refill, no fixed-window boundary, cap, per-key, reset time, LRU). ✅ 11 integration tests: each policy refuses at its limit with the right headers; a victim is not locked out by an attacker exhausting their login budget; forged `X-Forwarded-For` is ignored by default. ✅ 6 admin tests: 401/403 for non-admins, a stale pre-promotion token still gets 403, the API cannot grant admin, a stuck payment is listed and its order opened.
+  - **Mutation-tested:** trusting `X-Forwarded-For` blindly → the spoofing test fails; keying login by email alone → the victim-lockout test fails; removing the limiters from the login route → 7 of 11 fail; removing `requireRole('admin')` → 2 admin tests fail.
+  - 238/238 tests passing locally.
+
+**PR 9b (next):** OpenAPI document generated from the Zod schemas; `npm run proof`; failure-mode table; README polish.
+- **Phase exit:** a stranger can run and verify the guarantees in about 15 minutes.
 
 ## Known limitations
 
@@ -148,13 +159,12 @@ Last updated: 2026-12-22
 - TypeScript is pinned to 6.0.x: typescript-eslint does not yet support TypeScript 7 (`typescript <6.1.0`).
 - `npm audit` reports moderate advisories in drizzle-kit's dev-only dependency chain (an old esbuild dev-server issue). We never run that dev server, and the suggested fix would downgrade drizzle-kit. Re-check when drizzle-kit updates.
 - Test files run sequentially (shared database). The full suite takes about 2 minutes locally (127 s for 197 tests). The reconciliation file accounts for about 15 s of that; the rest has not been profiled. Look at it before it slows CI further.
-- No admin creation path yet (by design, until Phase 9).
 - `/v1/me/events` is capped at 200 results, not paginated.
 - Seat maps return every seat (up to 10,000) in one response. Measure the payload and latency in Phase 8 before optimising.
 - Venues cannot be edited or deleted; events cannot be deleted (MVP).
 - The simulated gateway keeps charges in memory: a restart forgets them, and the reconciler then resubmits old payments (window open) or fails them (window closed).
 - A payment the gateway keeps reporting `pending` is retried hourly forever; nothing alerts on a high `reconcile_attempts` yet (Phase 8).
-- Reconciliation anomalies (e.g. a refund pending with no charge) are only logged at error level; there is no admin view for them.
+- Reconciliation anomalies (e.g. a refund pending with no charge) are logged at error level; the payment shows up in `GET /v1/admin/payments` while it is unresolved.
 - The reconciler runs in every API instance. Leases keep instances from repeating each other's work, but each instance still polls.
 - `GET /v1/orders` is capped at 100, not paginated.
 - An idempotent replay returns the response as it was, even if the order has since changed (by design, ADR-012).
@@ -163,5 +173,8 @@ Last updated: 2026-12-22
 - Hold creation locks the user's own stale hold rows before seats, the one exception to ADR-011's lock order. A same-user, same-millisecond release + create could deadlock; Postgres detects it and the transaction retries.
 - Benchmark numbers (ADR-010) come from one laptop in Docker: relative comparisons only.
 - The test suite now takes about 110 s (race tests about 6 s at the default `RACE_RUNS=20`; the sweeper race about 10 s; checkout races about 15 s).
-- No login rate limiting yet: brute-force protection arrives with rate limits in Phase 9. argon2's cost slows guessing but does not stop it.
+- Rate limits are per API instance and reset on restart (ADR-016). With N instances the real limit is N times the configured one.
+- Users behind one NAT address (a campus, an office) share the per-IP budgets (`auth-ip` 30/min, `holds-ip` 60/min).
+- Many IPs (a botnet) can still guess passwords slowly. General flood protection belongs at the edge and is out of scope.
+- Admins can list stuck payments but cannot resolve them through the API; that is still done by hand.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

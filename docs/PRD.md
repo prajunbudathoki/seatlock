@@ -23,7 +23,7 @@ The defining requirement: **a seat is never sold twice, and never held by two us
 | Payment arrives after hold expiry | Payment succeeds 1 s after the hold expired | §6.5, ADR-005 |
 | Unknown payment outcome | Gateway times out: was the customer charged? | §5.4, §6.5 |
 | Duplicate / out-of-order webhooks | Gateway sends "succeeded" twice | §6.5 |
-| Hold hoarding | A bot holds every seat repeatedly | §6.2 limits, Phase 9 rate limits |
+| Hold hoarding | A bot holds every seat repeatedly | §6.2 limits, plus per-user and per-IP rate limits on holds (ADR-016) |
 
 ## 3. Users and roles
 
@@ -31,11 +31,11 @@ The defining requirement: **a seat is never sold twice, and never held by two us
 |---|---|
 | **Customer** | Browse published events, hold seats, check out, view **their own** holds and orders. |
 | **Organizer** | Everything a customer can, plus create venues and events, and manage **their own** events. Cannot see other organizers' events in draft or their buyers. |
-| **Admin** | Read access to all events, holds, orders, and payments for support and monitoring. |
+| **Admin** | Support and monitoring. In the MVP: the payments that need a human, and any single order (ADR-016). |
 
 Every user has exactly one role in the MVP.
 
-**How roles are assigned (decided 2026-12-15):** at sign-up a user chooses `customer` (default) or `organizer`, with no approval step. `admin` can **never** be created through the API. Admins will be created by an operator-run script when admin features arrive (Phase 9). An organizer approval workflow is out of scope: it adds process without teaching anything this project is about.
+**How roles are assigned (decided 2026-12-15):** at sign-up a user chooses `customer` (default) or `organizer`, with no approval step. `admin` can **never** be created through the API. Admins are created by an operator-run script, `npm run admin:promote -- <email>` (Phase 9, ADR-016). An organizer approval workflow is out of scope: it adds process without teaching anything this project is about.
 
 ## 4. Domain model
 
@@ -201,6 +201,7 @@ initiated ──▶ succeeded ──(only if seats not honored)──▶ refund_
 | POST | `/v1/holds/:id/checkout` | owner, requires `Idempotency-Key` |
 | GET | `/v1/orders`, `/v1/orders/:id` | owner, admin |
 | POST | `/v1/webhooks/payments` | simulated gateway (HMAC) |
+| GET | `/v1/admin/payments` | admin |
 
 ## 8. Idempotency specification
 
@@ -280,4 +281,4 @@ General admission tickets; real payment gateways; customer or organizer cancella
 ## 13. Open questions
 
 - ~~Should organizers be able to block individual seats after publishing?~~ **Decided in Phase 3: no**, out of scope for the MVP.
-- Admin endpoints: which views are actually needed? *Decide in Phase 9.*
+- ~~Admin endpoints: which views are actually needed?~~ **Decided in Phase 9 (ADR-016):** one view, the payments without a final outcome (`GET /v1/admin/payments`). From there, `GET /v1/orders/:id` already lets an admin open any order (FR-15). An admin list of all orders is not built.

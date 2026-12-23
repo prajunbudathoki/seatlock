@@ -97,9 +97,18 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | In-process cache vs Redis | 🟡 | ADR-015 | A remote cache adds a network hop plus a service and its failure modes. Use it when instances must share state. Per-read staleness doesn't need sharing. |
 | A/B on the same machine, and a quiet machine | 🟢 | 8b report, "a measurement that went wrong" | A browser using two cores made an unchanged code path look 20× slower, and probably made the whole baseline pessimistic. Record the load average; compare interleaved runs, never against another day's numbers. |
 | Find the next limit after a fix | 🟡 | 640/s, API at one core | Every fix moves the bottleneck. With the cache, the limit is writing 800 KB per response on one thread, and the load generator starts to matter too. |
+| Token bucket vs fixed window | 🟢 | `src/lib/token-bucket.ts`, unit test "no window boundary" | A fixed window lets a client send the full limit at :59 and again at :00. A bucket refills continuously, so the burst is capped at `capacity`, with two numbers stored per key and lazy refill (no timers). |
+| Choosing a rate-limit key | 🟢 | `login` policy, victim-lockout test | The key decides who pays for whose behaviour. By email alone, an attacker locks the victim out; by IP alone, one NAT'd campus shares a budget. IP + email for login, plus a looser IP-only limit against stuffing. Mutation: keying by email alone failed the victim test. |
+| Limit before the expensive or revealing step | 🟡 | middleware order in `auth.routes.ts` | The limiter runs before argon2 and before the credentials check, so a correct password counts too and a 429 says nothing about whether the guess was right. |
+| Trusting proxy headers | 🟢 | `TRUST_PROXY_HOPS`, spoofing test | `X-Forwarded-For` is written by the client unless a proxy you control overwrites it. Trust exactly as many hops as you have. Mutation: `trust proxy: true` let one client pick a new IP per request. |
+| Least privilege for operators | 🟡 | `admin:promote`, `listUnresolvedForAdmin` | The role is granted outside the API, and admin queries are separate, explicit methods, so the owner-scoped ones are never loosened. A role lives in the JWT, so promotion takes effect at the next login. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 9a: an attacker fails five logins for `ann@example.com` from their laptop. Narrate what happens to the attacker's sixth attempt and to Ann's login from home, through `rateLimit` and the bucket. Then do the same with the login key set to the email alone.
+- Phase 9a: why does the API ignore `X-Forwarded-For` by default? Deploy behind one proxy with `TRUST_PROXY_HOPS=0`: what goes wrong? With 2?
+- Phase 9a: with three API instances behind a load balancer, what is the real login limit? What would change if the buckets moved to Redis, and could losing Redis ever cause a double booking?
 
 - Phase 8b: walk through 50 requests arriving within 2 ms of an expired seat-map entry: which one builds, what the other 49 await, and what happens if the build throws.
 - Phase 8b: why must the visibility check stay outside the cache? Construct the leak the mutation found.
@@ -130,6 +139,11 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-23: Phase 9a rate limits and admin.**
+  - Wrote a token bucket with a fake clock to test its maths, and five limits on the endpoints that cost something when abused.
+  - The login key (IP + email) came from the victim-lockout attack; mutation tests confirmed both it and the proxy-trust default matter.
+  - Admin is created by an operator script and has one view: payments that need a human (ADR-016).
 
 - **2026-12-22: Phase 8b seat-map cache.**
   - Profiled the seat map: turning rows into objects, not serialising, was the cost.
