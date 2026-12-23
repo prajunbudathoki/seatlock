@@ -102,9 +102,17 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Limit before the expensive or revealing step | 🟡 | middleware order in `auth.routes.ts` | The limiter runs before argon2 and before the credentials check, so a correct password counts too and a 429 says nothing about whether the guess was right. |
 | Trusting proxy headers | 🟢 | `TRUST_PROXY_HOPS`, spoofing test | `X-Forwarded-For` is written by the client unless a proxy you control overwrites it. Trust exactly as many hops as you have. Mutation: `trust proxy: true` let one client pick a new IP per request. |
 | Least privilege for operators | 🟡 | `admin:promote`, `listUnresolvedForAdmin` | The role is granted outside the API, and admin queries are separate, explicit methods, so the owner-scoped ones are never loosened. A role lives in the JWT, so promotion takes effect at the next login. |
+| Code-first API contracts | 🟢 | `src/http/openapi/`, ADR-017 | Generate the document from the schemas that validate requests, so inputs cannot drift. Responses need their own schemas, held to reality by tests. A hand-written spec has nothing to keep it true. |
+| Contract tests and coverage of the contract | 🟢 | `openapi.test.ts` | Parse every real response with its documented schema, strictly, and fail if a documented response was never produced. Mutations: an extra field, a renamed field, a wrong nullability and an undocumented route each failed. |
+| Input vs output schemas | 🟡 | `io: 'input'` in `document.ts` | A field with a default is optional to send but always present after parsing; a transform changes the type. Document what the client sends, not what the server sees. |
+| Evidence that can fail | 🟢 | `scripts/proof.ts` | A scoreboard must go red when the guarantee breaks, and a renamed test must show "NOT FOUND", not pass. Removing the row lock turned four criteria red. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Phase 9b: a teammate adds `refundedAt` to the order response. Which test fails first, and what exactly must they change to make it pass? Would a client reading the old document break?
+- Phase 9b: why are request schemas converted with `io: 'input'`? What would the document claim about `role` on registration with `io: 'output'`, and why would that be wrong for a client?
+- Phase 9b: pick one row of `failure-modes.md` and explain, statement by statement, why the protection works.
 
 - Phase 9a: an attacker fails five logins for `ann@example.com` from their laptop. Narrate what happens to the attacker's sixth attempt and to Ann's login from home, through `rateLimit` and the bucket. Then do the same with the login key set to the email alone.
 - Phase 9a: why does the API ignore `X-Forwarded-For` by default? Deploy behind one proxy with `TRUST_PROXY_HOPS=0`: what goes wrong? With 2?
@@ -139,6 +147,11 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-23: Phase 9b contract and proof.**
+  - Generated the OpenAPI document from the request schemas, wrote strict response schemas, and tested validity, route parity and contracts.
+  - Built `npm run proof` as a scoreboard over the existing tests, and checked it goes red when the row lock is removed.
+  - Wrote the failure-mode table. Writing it caught documented error statuses that did not match the code (publishing a past event is 422, not 409).
 
 - **2026-12-23: Phase 9a rate limits and admin.**
   - Wrote a token bucket with a fake clock to test its maths, and five limits on the endpoints that cost something when abused.

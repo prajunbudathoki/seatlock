@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 9 (Showcase). PR 9a (rate limits, minimal admin) merged (PR #11, CI green); PR 9b (OpenAPI, one-command proof, failure modes) next.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
+**Current phase: Phase 9 (Showcase). PR 9a (rate limits, minimal admin) merged (PR #11, CI green). PR 9b (OpenAPI, one-command proof, failure modes) in progress on `feat/openapi`.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -143,7 +143,15 @@ Last updated: 2026-12-22
   - **Mutation-tested:** trusting `X-Forwarded-For` blindly → the spoofing test fails; keying login by email alone → the victim-lockout test fails; removing the limiters from the login route → 7 of 11 fail; removing `requireRole('admin')` → 2 admin tests fail.
   - 238/238 tests passing locally. ✅ CI green on PR #11 and `master` (238/238, Docker smoke test passed).
 
-**PR 9b (next):** OpenAPI document generated from the Zod schemas; `npm run proof`; failure-mode table; README polish.
+**PR 9b: a contract and a proof a stranger can check** 🔄
+- [x] OpenAPI 3.1 document generated from the request Zod schemas, with response schemas and one operations list (`src/http/openapi/`); served at `GET /openapi.json`
+- [x] Inline request schemas moved to `orders.schemas.ts` and `admin.schemas.ts`; the webhook body schema exported
+- [x] `npm run proof`: the tests behind PRD §11 #1–#7 (plus rate limits and the API document) as a scoreboard; race tests 100 times by default
+- [x] `docs/architecture/failure-modes.md`: every failure with what happens, what protects us, and the test that proves it
+- [x] README: a "verify it yourself" path, how it works, the API contract; ADR-017
+- **Exit (so far):** ✅ the document passes the official OpenAPI 3.1 schema. ✅ Route parity: documented operations equal Express's routes. ✅ Contracts: all 23 operations' documented 2xx responses are produced and parses with its strict schema; common errors too. ✅ `npm run proof`: 9 of 9 lines pass, 82 tests in 128 s with 100 race runs (61 s with 20). ✅ The image serves `/openapi.json` (`docker compose up --build`).
+  - **Mutation-tested:** an undocumented response field → contract fails; an undocumented route → parity fails; a field renamed in the document → contract fails; `publishedAt` documented as never null → contract fails. Removing the seat row lock → the proof shows §11 #1, #2, #3 and #6 ❌; a renamed proof test shows `NOT FOUND`, never a silent pass.
+  - 246/246 tests passing locally.
 - **Phase exit:** a stranger can run and verify the guarantees in about 15 minutes.
 
 ## Known limitations
@@ -177,4 +185,6 @@ Last updated: 2026-12-22
 - Users behind one NAT address (a campus, an office) share the per-IP budgets (`auth-ip` 30/min, `holds-ip` 60/min).
 - Many IPs (a botnet) can still guess passwords slowly. General flood protection belongs at the edge and is out of scope.
 - Admins can list stuck payments but cannot resolve them through the API; that is still done by hand.
+- Response schemas in the OpenAPI document are written by hand. The contract tests keep them true, but only for responses a test produces; error bodies are checked for the common statuses only (ADR-017).
+- Graceful shutdown (`server.ts`) is not covered by an automated test.
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.
