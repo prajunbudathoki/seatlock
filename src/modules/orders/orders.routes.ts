@@ -1,17 +1,11 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import { authenticate, requireAuth } from '../../http/middleware/authenticate.js';
 import type { RateLimits } from '../../http/middleware/rate-limit.js';
 import { parseIdParam } from '../../http/params.js';
 import type { TokenService } from '../auth/tokens.js';
 import { parseIdempotencyKey, requestFingerprint, sendResult } from '../idempotency/idempotency.js';
+import { checkoutBody } from './orders.schemas.js';
 import type { OrdersService } from './orders.service.js';
-
-/**
- * A payment token from the gateway's client-side SDK (simulated: `sim_ok`, `sim_decline`). Never
- * card data (NFR-5). Unknown fields are rejected rather than silently ignored.
- */
-const checkoutBody = z.strictObject({ paymentToken: z.string().min(1).max(200) });
 
 export function ordersRouter(deps: {
   tokens: TokenService;

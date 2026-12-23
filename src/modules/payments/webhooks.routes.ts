@@ -6,7 +6,8 @@ import { webhookEventTypes } from './gateway.js';
 import type { PaymentOutcome, PaymentsService } from './payments.service.js';
 import { SIGNATURE_HEADER, verifyWebhook } from './webhook-signature.js';
 
-const eventSchema = z.object({
+/** The (simulated) gateway's webhook body. Exported for the OpenAPI document. */
+export const webhookEventBody = z.object({
   id: z.string().min(1).max(200),
   type: z.enum(webhookEventTypes),
   created: z.number().int(),
@@ -21,7 +22,7 @@ const KIND = {
   'charge.succeeded': 'succeeded',
   'charge.failed': 'failed',
   'charge.refunded': 'refunded',
-} as const satisfies Record<z.infer<typeof eventSchema>['type'], PaymentOutcome['kind']>;
+} as const satisfies Record<z.infer<typeof webhookEventBody>['type'], PaymentOutcome['kind']>;
 
 /**
  * POST /v1/webhooks/payments (FR-17). Must be mounted BEFORE express.json(): the signature covers
@@ -61,7 +62,7 @@ export function webhooksRouter(deps: {
       } catch {
         throw new AppError(400, 'Malformed webhook body');
       }
-      const event = eventSchema.parse(json);
+      const event = webhookEventBody.parse(json);
       const result = await deps.payments.applyOutcome(
         event.data.paymentId,
         { kind: KIND[event.type], chargeId: event.data.chargeId },
