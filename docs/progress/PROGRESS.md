@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-22
 
-**Current phase: Phase 9 (Showcase). PR 9a (rate limits, admin view of unresolved payments) in progress on `feat/rate-limits`.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
+**Current phase: Phase 9 (Showcase). PR 9a (rate limits, minimal admin) merged (PR #11, CI green); PR 9b (OpenAPI, one-command proof, failure modes) next.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -17,7 +17,7 @@ Last updated: 2026-12-22
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
 | 8. Observability and load | Metrics, k6, performance report | ✅ Done |
-| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | 🔄 In progress (9a) |
+| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | 🔄 In progress (9a ✅, 9b next) |
 
 ## Phase details and exit criteria
 
@@ -132,7 +132,7 @@ Last updated: 2026-12-22
 - **Phase 8 exit:** ✅ CI green on PR #10 and `master` (214/214, Docker smoke test passed). PRD §11 #8 is proven: a measured report with p50/p95/p99 and throughput on a stated machine, one bottleneck fixed with before and after numbers, and ADR-008's Redis conditions evaluated (ADR-015).
 
 ### Phase 9: Showcase
-**PR 9a: rate limits and a minimal admin** 🔄
+**PR 9a: rate limits and a minimal admin** ✅
 - [x] In-process token bucket (`src/lib/token-bucket.ts`): lazy refill, no window boundary, at most 100,000 keys (LRU)
 - [x] Five policies (`src/http/middleware/rate-limit.ts`): `auth-ip`, `login` (IP + email), `holds-user`, `holds-ip`, `checkout-user`; 429 Problem Details with `Retry-After` and `RateLimit-*` headers; `seatlock_rate_limited_total{policy}`; all limits configurable, `RATE_LIMITS_ENABLED=false` for tests and load tests
 - [x] `TRUST_PROXY_HOPS` (default 0): `X-Forwarded-For` is ignored unless a proxy is declared
@@ -141,7 +141,7 @@ Last updated: 2026-12-22
 - [x] ADR-016; PRD §2, §3, §7 and §13 updated
 - **Exit (so far):** ✅ 7 unit tests for the bucket's maths with a fake clock (burst, continuous refill, no fixed-window boundary, cap, per-key, reset time, LRU). ✅ 11 integration tests: each policy refuses at its limit with the right headers; a victim is not locked out by an attacker exhausting their login budget; forged `X-Forwarded-For` is ignored by default. ✅ 6 admin tests: 401/403 for non-admins, a stale pre-promotion token still gets 403, the API cannot grant admin, a stuck payment is listed and its order opened.
   - **Mutation-tested:** trusting `X-Forwarded-For` blindly → the spoofing test fails; keying login by email alone → the victim-lockout test fails; removing the limiters from the login route → 7 of 11 fail; removing `requireRole('admin')` → 2 admin tests fail.
-  - 238/238 tests passing locally.
+  - 238/238 tests passing locally. ✅ CI green on PR #11 and `master` (238/238, Docker smoke test passed).
 
 **PR 9b (next):** OpenAPI document generated from the Zod schemas; `npm run proof`; failure-mode table; README polish.
 - **Phase exit:** a stranger can run and verify the guarantees in about 15 minutes.
