@@ -2,7 +2,7 @@
 
 An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
 
-> **Status:** Phases 0–8 complete. Phase 9 (showcase) in progress: rate limits and a minimal admin are merged; the OpenAPI document, `npm run proof` and the failure-mode table are in review. See [progress](docs/progress/PROGRESS.md).
+> **Status:** All MVP phases (0–9) complete: seat holds under concurrency, expiry, idempotent checkout, simulated payments with reconciliation, observability and load testing, rate limits, and a tested API contract. See [progress](docs/progress/PROGRESS.md) and its known limitations.
 
 ## Verify it yourself
 

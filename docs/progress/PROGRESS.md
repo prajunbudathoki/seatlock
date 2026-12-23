@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
-**Current phase: Phase 9 (Showcase). PR 9a (rate limits, minimal admin) merged (PR #11, CI green). PR 9b (OpenAPI, one-command proof, failure modes) in progress on `feat/openapi`.** Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
+**All MVP phases (0–9) are complete.** Phase 9 merged as PRs #11 and #12, CI green. Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -17,7 +17,7 @@ Last updated: 2026-12-22
 | 6. Checkout | Idempotency, orders | ✅ Done |
 | 7. Payments | Simulated gateway, confirmation, refunds, reconciliation | ✅ Done |
 | 8. Observability and load | Metrics, k6, performance report | ✅ Done |
-| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | 🔄 In progress (9a ✅, 9b next) |
+| 9. Showcase | Rate limits, OpenAPI, README proof, architecture docs | ✅ Done |
 
 ## Phase details and exit criteria
 
@@ -131,7 +131,7 @@ Last updated: 2026-12-22
   - 214/214 tests passing locally.
 - **Phase 8 exit:** ✅ CI green on PR #10 and `master` (214/214, Docker smoke test passed). PRD §11 #8 is proven: a measured report with p50/p95/p99 and throughput on a stated machine, one bottleneck fixed with before and after numbers, and ADR-008's Redis conditions evaluated (ADR-015).
 
-### Phase 9: Showcase
+### Phase 9: Showcase ✅
 **PR 9a: rate limits and a minimal admin** ✅
 - [x] In-process token bucket (`src/lib/token-bucket.ts`): lazy refill, no window boundary, at most 100,000 keys (LRU)
 - [x] Five policies (`src/http/middleware/rate-limit.ts`): `auth-ip`, `login` (IP + email), `holds-user`, `holds-ip`, `checkout-user`; 429 Problem Details with `Retry-After` and `RateLimit-*` headers; `seatlock_rate_limited_total{policy}`; all limits configurable, `RATE_LIMITS_ENABLED=false` for tests and load tests
@@ -143,7 +143,7 @@ Last updated: 2026-12-22
   - **Mutation-tested:** trusting `X-Forwarded-For` blindly → the spoofing test fails; keying login by email alone → the victim-lockout test fails; removing the limiters from the login route → 7 of 11 fail; removing `requireRole('admin')` → 2 admin tests fail.
   - 238/238 tests passing locally. ✅ CI green on PR #11 and `master` (238/238, Docker smoke test passed).
 
-**PR 9b: a contract and a proof a stranger can check** 🔄
+**PR 9b: a contract and a proof a stranger can check** ✅
 - [x] OpenAPI 3.1 document generated from the request Zod schemas, with response schemas and one operations list (`src/http/openapi/`); served at `GET /openapi.json`
 - [x] Inline request schemas moved to `orders.schemas.ts` and `admin.schemas.ts`; the webhook body schema exported
 - [x] `npm run proof`: the tests behind PRD §11 #1–#7 (plus rate limits and the API document) as a scoreboard; race tests 100 times by default
@@ -151,8 +151,8 @@ Last updated: 2026-12-22
 - [x] README: a "verify it yourself" path, how it works, the API contract; ADR-017
 - **Exit (so far):** ✅ the document passes the official OpenAPI 3.1 schema. ✅ Route parity: documented operations equal Express's routes. ✅ Contracts: all 23 operations' documented 2xx responses are produced and parses with its strict schema; common errors too. ✅ `npm run proof`: 9 of 9 lines pass, 82 tests in 128 s with 100 race runs (61 s with 20). ✅ The image serves `/openapi.json` (`docker compose up --build`).
   - **Mutation-tested:** an undocumented response field → contract fails; an undocumented route → parity fails; a field renamed in the document → contract fails; `publishedAt` documented as never null → contract fails. Removing the seat row lock → the proof shows §11 #1, #2, #3 and #6 ❌; a renamed proof test shows `NOT FOUND`, never a silent pass.
-  - 246/246 tests passing locally.
-- **Phase exit:** a stranger can run and verify the guarantees in about 15 minutes.
+  - 246/246 tests passing locally. ✅ CI green on PR #12 and `master` (246/246, Docker smoke test passed).
+- **Phase exit:** ✅ a stranger can run and verify the guarantees in about 15 minutes. Following the README from a fresh clone of `master` (`fc9dc2e`): clone and `npm ci` took 9 s, and `npm run proof` passed 9 of 9 lines (82 tests, 100 race runs) in 158 s. That is 167 s in all, on the 4-core laptop with the load average reaching 6.6; the Postgres image was already downloaded. **Caveat:** the GitHub repository is private, so the README's `git clone` works only for its owner until it is made public.
 
 ## Known limitations
 
@@ -187,4 +187,5 @@ Last updated: 2026-12-22
 - Admins can list stuck payments but cannot resolve them through the API; that is still done by hand.
 - Response schemas in the OpenAPI document are written by hand. The contract tests keep them true, but only for responses a test produces; error bodies are checked for the common statuses only (ADR-017).
 - Graceful shutdown (`server.ts`) is not covered by an automated test.
+- The GitHub repository is private: the README's "verify it yourself" path needs it to be public (or the reader to have access).
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.
