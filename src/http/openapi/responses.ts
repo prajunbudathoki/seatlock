@@ -206,6 +206,38 @@ export const Health = z.strictObject({
   checks: z.strictObject({ database: z.enum(['ok', 'unreachable']) }),
 });
 
+export const DemoRaceResponse = z.strictObject({
+  race: z.strictObject({
+    eventId: id,
+    seatIds: z.array(id),
+    contenders: z.number().int(),
+    poolSize: z
+      .number()
+      .int()
+      .meta({ description: 'Database connections: at most this many attempts run SQL at once' }),
+    winners: z.number().int().meta({ description: 'Always 0 or 1' }),
+    conflicts: z.number().int(),
+    others: z.number().int(),
+    durationMs: z.number(),
+    invariantViolations: z
+      .number()
+      .int()
+      .meta({ description: 'Seats promised to two holds, database-wide: always 0' }),
+    attempts: z.array(
+      z.strictObject({
+        contender: z.number().int(),
+        status: z.number().int(),
+        outcome: z
+          .string()
+          .meta({ description: '`held`, or the Problem Details type of the rejection' }),
+        seatOrder: z.array(id),
+        startedMs: z.number(),
+        finishedMs: z.number(),
+      }),
+    ),
+  }),
+});
+
 /** The document itself: only its outline is checked here; validity is tested separately. */
 export const OpenApiDocument = z.looseObject({
   openapi: z.string(),

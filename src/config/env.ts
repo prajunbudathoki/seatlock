@@ -67,12 +67,19 @@ const envSchema = z.object({
   RATE_LIMIT_HOLDS_USER_PER_MIN: z.coerce.number().int().min(1).default(20),
   RATE_LIMIT_HOLDS_IP_PER_MIN: z.coerce.number().int().min(1).default(60),
   RATE_LIMIT_CHECKOUT_USER_PER_MIN: z.coerce.number().int().min(1).default(20),
+  RATE_LIMIT_DEMO_IP_PER_MIN: z.coerce.number().int().min(1).default(20),
   /**
    * How many reverse proxies in front of the API may set X-Forwarded-For. 0 (default) ignores the
    * header: the client IP is the socket's. Set it to exactly the number of proxies you run;
    * more lets clients forge their IP and dodge per-IP limits.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+
+  /**
+   * The race demo (ADR-018): `/demo` and `/v1/demo/*`. Off by default: it creates users and holds
+   * on request. The local Docker stack turns it on. Never enable it on a real deployment.
+   */
+  DEMO_ENABLED: z.stringbool().default(false),
 
   /**
    * Prometheus metrics (NFR-9) on their own port, never the public one. 0 disables. The host

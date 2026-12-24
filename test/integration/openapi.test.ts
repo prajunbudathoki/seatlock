@@ -27,7 +27,7 @@ import { postWebhook } from '../helpers/payments.js';
 const config = loadConfig();
 const db = createTestDatabase();
 const { app, gateway, payments } = buildPaymentsTestApp(db);
-const ops = operations(requestSchemas(config.MAX_SEATS_PER_HOLD));
+const ops = operations(requestSchemas(config.MAX_SEATS_PER_HOLD), { demo: false });
 const bearer = { type: 'bearer' } as const;
 
 beforeAll(() => resetDatabase(db));
@@ -86,6 +86,15 @@ describe('the document', () => {
   it('lists exactly the routes Express serves', () => {
     const documented = ops.map((op) => `${op.method} ${op.path}`).sort();
     expect(documented).toEqual(expressRoutes(app));
+  });
+
+  it('with the demo enabled, lists exactly those routes too (ADR-018)', () => {
+    const { app: demoApp } = buildPaymentsTestApp(db, { config: { DEMO_ENABLED: true } });
+    const documented = operations(requestSchemas(config.MAX_SEATS_PER_HOLD), { demo: true })
+      .map((op) => `${op.method} ${op.path}`)
+      .sort();
+    expect(documented).toEqual(expressRoutes(demoApp));
+    expect(documented).toContain('post /v1/demo/events/:id/race');
   });
 
   it('converts Express path parameters', () => {

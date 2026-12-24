@@ -15,6 +15,7 @@ import {
   updateEventBody,
 } from '../../modules/events/events.schemas.js';
 import { createHoldBodySchema } from '../../modules/holds/holds.schemas.js';
+import { createRaceBodySchema } from '../../modules/demo/demo.schemas.js';
 import { checkoutBody } from '../../modules/orders/orders.schemas.js';
 import { webhookEventBody } from '../../modules/payments/webhooks.routes.js';
 import { createVenueBody } from '../../modules/venues/venues.schemas.js';
@@ -64,12 +65,51 @@ export function requestSchemas(maxSeatsPerHold: number) {
     CreateHoldRequest: createHoldBodySchema(maxSeatsPerHold),
     CheckoutRequest: checkoutBody,
     WebhookEvent: webhookEventBody,
+    DemoRaceRequest: createRaceBodySchema(maxSeatsPerHold),
   };
 }
 
 export type RequestSchemas = ReturnType<typeof requestSchemas>;
 
-export function operations(req: RequestSchemas): Operation[] {
+/** `demo`: include the race demo's routes, which exist only when DEMO_ENABLED (ADR-018). */
+export function operations(req: RequestSchemas, opts: { demo: boolean }): Operation[] {
+  return [...coreOperations(req), ...(opts.demo ? demoOperations(req) : [])];
+}
+
+function demoOperations(req: RequestSchemas): Operation[] {
+  return [
+    {
+      method: 'post',
+      path: '/v1/demo/events',
+      tag: 'Demo',
+      summary: 'Create a 40-seat demo event, published, owned by a demo organizer',
+      description: 'Only when DEMO_ENABLED (ADR-018). Rate-limited per IP.',
+      auth: 'none',
+      rateLimited: true,
+      responses: { 201: { description: 'Created', schema: R.EventResponse } },
+    },
+    {
+      method: 'post',
+      path: '/v1/demo/events/:id/race',
+      tag: 'Demo',
+      summary: 'Launch N simultaneous hold attempts for the same seats',
+      description:
+        'Creates `contenders` demo customers, then starts all their hold attempts at once on the ' +
+        'server, each asking for the seats in a shuffled order. Exactly one can win. Only for ' +
+        'events the demo created. Only when DEMO_ENABLED (ADR-018).',
+      auth: 'none',
+      rateLimited: true,
+      body: req.DemoRaceRequest,
+      responses: {
+        200: { description: 'The race, attempt by attempt', schema: R.DemoRaceResponse },
+        400: invalid,
+        404: problem('Not a demo event'),
+      },
+    },
+  ];
+}
+
+function coreOperations(req: RequestSchemas): Operation[] {
   return [
     // ── Operations ──────────────────────────────────────────────────────────────
     {
