@@ -152,7 +152,7 @@ Last updated: 2026-12-24
 - **Exit (so far):** ✅ the document passes the official OpenAPI 3.1 schema. ✅ Route parity: documented operations equal Express's routes. ✅ Contracts: all 23 operations' documented 2xx responses are produced and parses with its strict schema; common errors too. ✅ `npm run proof`: 9 of 9 lines pass, 82 tests in 128 s with 100 race runs (61 s with 20). ✅ The image serves `/openapi.json` (`docker compose up --build`).
   - **Mutation-tested:** an undocumented response field → contract fails; an undocumented route → parity fails; a field renamed in the document → contract fails; `publishedAt` documented as never null → contract fails. Removing the seat row lock → the proof shows §11 #1, #2, #3 and #6 ❌; a renamed proof test shows `NOT FOUND`, never a silent pass.
   - 246/246 tests passing locally. ✅ CI green on PR #12 and `master` (246/246, Docker smoke test passed).
-- **Phase exit:** ✅ a stranger can run and verify the guarantees in about 15 minutes. Following the README from a fresh clone of `master` (`fc9dc2e`): clone and `npm ci` took 9 s, and `npm run proof` passed 9 of 9 lines (82 tests, 100 race runs) in 158 s. That is 167 s in all, on the 4-core laptop with the load average reaching 6.6; the Postgres image was already downloaded. **Caveat:** the GitHub repository is private, so the README's `git clone` works only for its owner until it is made public.
+- **Phase exit:** ✅ a stranger can run and verify the guarantees in about 15 minutes. Following the README from a fresh clone of `master` (`fc9dc2e`): clone and `npm ci` took 9 s, and `npm run proof` passed 9 of 9 lines (82 tests, 100 race runs) in 158 s. That is 167 s in all, on the 4-core laptop with the load average reaching 6.6; the Postgres image was already downloaded. The repository has since been made public (2026-12-24).
 
 ### Post-MVP: see it in a browser ✅
 - [x] `/docs`: Swagger UI on the live `/openapi.json`, self-hosted from `swagger-ui-dist` (no CDN)
@@ -168,6 +168,11 @@ Last updated: 2026-12-24
     - Removing the row lock fails both race tests. A probe showed 1 winner in the first race of the process (the pool was still opening connections), then 5 winners per race, one per connection, with invariant violations. That is why the test now races 5 times.
     - Removing the demo-event guard fails the guard test.
   - 258/258 tests passing locally. ✅ CI green on PR #14 and `master` (258/258, Docker smoke test passed).
+
+### Post-MVP: portfolio polish ✅
+- [x] README opens with a summary for readers who skim: the problem, what was built, measured results, skills, an architecture diagram (PR #15). ✅ CI green on PR #15 and `master` (lint, typecheck, build, test; Docker smoke test passed).
+- [x] The repository is public, with a description and 20 topics on GitHub.
+- [x] `docs/images/race-demo.gif`: a 23 s recording of the race demo at the top of the README, made in headless Chrome against the Docker image (100 contenders: 1 winner, 99 conflicts, launched within 0.8 ms, 0 invariant violations).
 
 ## Known limitations
 
