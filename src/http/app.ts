@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import type { Config } from '../config/env.js';
 import type { Database } from '../db/client.js';
@@ -39,6 +42,13 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createRateLimits, type RateLimitConfig } from './middleware/rate-limit.js';
 import { requestLogger } from './middleware/request-logger.js';
 import { buildOpenApiDocument } from './openapi/document.js';
+
+/** `public/` at the repository root: two levels up from both `src/http/` and `dist/http/`. */
+const PUBLIC_DIR = fileURLToPath(new URL('../../public', import.meta.url));
+/** Swagger UI's prebuilt files, served from the package rather than a CDN. */
+const SWAGGER_UI_DIR = dirname(
+  createRequire(import.meta.url).resolve('swagger-ui-dist/package.json'),
+);
 
 export type AppConfig = Pick<
   Config,
@@ -176,6 +186,10 @@ export function createAppWithServices({
   app.get('/openapi.json', (_req, res) => {
     res.json(openApi);
   });
+
+  // Static pages (ADR-018): interactive API docs.
+  app.use('/docs/assets', express.static(SWAGGER_UI_DIR, { index: false }));
+  app.use('/docs', express.static(`${PUBLIC_DIR}/docs`));
 
   const v1 = express.Router();
   v1.use(authRouter({ auth, tokens, users, limits }));

@@ -19,6 +19,8 @@ WORKDIR /app
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
+# Static pages: API docs at /docs, the race demo at /demo (ADR-018).
+COPY public ./public
 COPY package.json ./
 # Don't run as root inside the container.
 USER node

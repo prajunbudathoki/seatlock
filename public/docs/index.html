@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SeatLock API docs</title>
+    <link rel="stylesheet" href="/docs/assets/swagger-ui.css" />
+    <style>
+      body {
+        margin: 0;
+      }
+      .seatlock-bar {
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        padding: 10px 20px;
+        background: #1f2937;
+        color: #e5e7eb;
+      }
+      .seatlock-bar a {
+        color: #93c5fd;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="seatlock-bar">
+      SeatLock API: generated from the same Zod schemas that validate requests (ADR-017). Sign in
+      with
+      <code>POST /v1/auth/login</code>, then press <strong>Authorize</strong> and paste the access
+      token. Raw document: <a href="/openapi.json">/openapi.json</a>
+    </div>
+    <div id="swagger-ui"></div>
+    <script src="/docs/assets/swagger-ui-bundle.js"></script>
+    <script src="/docs/docs.js"></script>
+  </body>
+</html>
