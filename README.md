@@ -6,6 +6,10 @@ TypeScript · Node.js · Express 5 · PostgreSQL 18 · Drizzle · Zod · Vitest 
 
 > **Status:** MVP complete (phases 0–9), plus interactive API docs and a live race demo. 258 automated tests run against a real PostgreSQL in CI.
 
+![100 simulated buyers race for seat B5: exactly one wins, 99 get 409 Conflict, and the timeline shows every attempt overlapped](docs/images/race-demo.gif)
+
+*The [race demo](#see-it-in-a-browser): 100 buyers launched at the same instant for one seat. One wins, 99 are refused, and no seat is ever promised twice.*
+
 ---
 
 ## The problem
