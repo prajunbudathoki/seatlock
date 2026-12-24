@@ -1,8 +1,88 @@
 # SeatLock
 
-An event ticketing API whose core guarantee is that **a seat is never sold twice and never held by two people at once**, even when hundreds of requests for the same seat arrive at the same moment, are retried, or meet failing payments.
+**A ticketing backend that never sells the same seat twice, even when hundreds of people click it in the same millisecond.**
 
-> **Status:** All MVP phases (0–9) complete: seat holds under concurrency, expiry, idempotent checkout, simulated payments with reconciliation, observability and load testing, rate limits, and a tested API contract. See [progress](docs/progress/PROGRESS.md) and its known limitations.
+TypeScript · Node.js · Express 5 · PostgreSQL 18 · Drizzle · Zod · Vitest · k6 · Prometheus · Grafana · Docker · GitHub Actions
+
+> **Status:** MVP complete (phases 0–9), plus interactive API docs and a live race demo. 258 automated tests run against a real PostgreSQL in CI.
+
+---
+
+## The problem
+
+When a popular concert goes on sale, thousands of buyers ask for the same few seats at the same instant. The obvious code is *"is the seat free? If so, mark it mine."* Two requests can both pass the check before either one writes, so both buyers are told they got the seat. Real ticketing systems run into this. Retried clicks, payments that time out, and payment notifications that arrive late, twice or out of order make it worse.
+
+SeatLock is a backend API that solves this, and it **proves** the fix with tests that fire many requests at once.
+
+## What I built
+
+| Area | What it does | How |
+|---|---|---|
+| **Seat reservations under concurrency** | Of any number of simultaneous requests for a seat, exactly one wins. Multi-seat requests are all-or-nothing and never deadlock | PostgreSQL row locks (`SELECT … FOR UPDATE`) taken in a fixed order inside one transaction |
+| **Expiring holds** | A held seat is blocked for 10 minutes, then is free again at once, with no cleanup job needed | Availability is computed from the database clock when it is read. A background sweeper (`SKIP LOCKED`) only tidies rows |
+| **Idempotent checkout** | Double-clicks and network retries create one order and one payment, never two | `Idempotency-Key` header, a transaction-scoped advisory lock, the stored response replayed, and `UNIQUE` constraints as a backstop |
+| **Payment consistency** | Failed, late, duplicate and lost payment results all end in a consistent state. Money is never kept without a seat | Simulated gateway, HMAC-signed webhooks, an `unknown` state for timeouts, a leased background reconciler with backoff, automatic refunds |
+| **Auth and security** | Customers, organizers and admins. Users reach only their own holds, orders and events | argon2id passwords, JWT access tokens, role checks, ownership enforced in SQL, token-bucket rate limits per IP and per user |
+| **Venues and events** | Organizers build venues (sections → rows → seats), price tiers per section, and draft-then-publish events | Validated with Zod; published events are frozen |
+| **Observability and performance** | Structured logs, metrics dashboards, load tests, one measured optimisation | pino, Prometheus and Grafana; k6 load tests; a seat-map cache that raised reads 16×, measured before and after |
+| **API contract** | Interactive docs that cannot drift from the code | OpenAPI 3.1 generated from the same Zod schemas that validate requests; tests fail if a route or field is undocumented |
+| **Live race demo** | A browser page where up to 100 simulated buyers race for one seat and you watch exactly one win | Fires real concurrent hold requests at the API and shows them on a timeline |
+
+## Results
+
+These come from the project's test suite and load-test reports, not estimates:
+
+- **1 winner out of 50**: 50 concurrent buyers race for one seat, 100 runs in a row, with exactly one winner every time.
+- **20 of 20 → 1 of 20**: a naive check-then-write version (kept as a test) lets all 20 racers "win" the same seat. The real version lets one.
+- **0 deadlocks, 0 errors, 0 double bookings** in k6 ticket drops of up to 200 new customers per second (23,000 hold requests for the front rows of a 5,000-seat event).
+- **40 → 640 reads/s** for the 5,000-seat seat map after adding a 1-second single-flight cache, measured A/B.
+- **258 tests** (unit and integration, against a real PostgreSQL) run on every push in GitHub Actions, plus a Docker Compose smoke test.
+- **Mutation-tested guarantees**: delete the one line that takes the row lock and 4 of the 9 guarantee checks in `npm run proof` turn red.
+- **18 Architecture Decision Records** explain each major choice and the alternatives considered. One is the decision *not* to add Redis until a measurement justifies it.
+
+## Skills this project demonstrates
+
+- **Concurrency and race conditions:** row locking, lock ordering to prevent deadlocks, `SKIP LOCKED` workers, advisory locks.
+- **Database design:** 14 tables, 8 committed SQL migrations, constraints as the last line of defence, explicit state machines for holds, orders and payments.
+- **Distributed-systems failure handling:** idempotency, at-least-once webhooks, uncertain outcomes, reconciliation, refunds.
+- **Testing:** integration tests against a real database, concurrency tests, mutation checks, contract tests, load tests.
+- **Production practices:** structured logging, metrics, rate limiting, graceful shutdown, Docker, CI.
+- **Engineering judgement:** decisions written down, performance work driven by measurement, scope kept small on purpose.
+
+## Architecture
+
+A **modular monolith**: one Node.js process and one PostgreSQL database, with code grouped by feature. PostgreSQL is the only source of truth for seats and money.
+
+```mermaid
+flowchart LR
+    C[Client / browser] -->|HTTP + JWT| API
+    G[Payment gateway<br/>simulated] -->|signed webhooks| API
+    subgraph API[SeatLock API · Express 5]
+      direction TB
+      M[auth · venues · events · holds<br/>orders · payments · admin]
+      J[background jobs<br/>expiry sweeper · payment reconciler]
+    end
+    API -->|row locks, transactions,<br/>constraints| DB[(PostgreSQL)]
+    J -->|asks for unresolved payments| G
+    API -->|/metrics| P[Prometheus → Grafana]
+```
+
+Details: [architecture overview](docs/architecture/README.md) · [failure modes](docs/architecture/failure-modes.md) · [decision records](docs/decisions/README.md)
+
+## Try it in 2 minutes
+
+```sh
+git clone https://github.com/prajunbudathoki/seatlock.git && cd seatlock
+docker compose up --build -d
+```
+
+Then open:
+- **http://localhost:3000/demo/** for the race demo. Pick a seat, choose 100 buyers, press **Race!**
+- **http://localhost:3000/docs/** for the interactive API docs.
+
+Or run the proof scoreboard with `npm ci && npm run proof`. The details are below.
+
+---
 
 ## Verify it yourself
 
