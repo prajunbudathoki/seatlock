@@ -276,7 +276,7 @@ These targets are **unverified**. Phase 8 measures the real numbers on documente
 
 ## 12. Out of scope (MVP)
 
-General admission tickets; real payment gateways; customer or organizer cancellations and refunds outside FR-19; event cancellation; waiting rooms; multiple currencies; refresh tokens; email notifications; mobile apps; recommendations; analytics; microservices.
+General admission tickets; a customer-facing web front end (the `/demo` race page and `/docs` API browser are teaching tools, ADR-018); real payment gateways; customer or organizer cancellations and refunds outside FR-19; event cancellation; waiting rooms; multiple currencies; refresh tokens; email notifications; mobile apps; recommendations; analytics; microservices.
 
 ## 13. Open questions
 

@@ -45,6 +45,8 @@ src/
     seats/               effectiveSeatStatus: the single definition of seat availability
     holds/               seat claiming (row locks; conditional update as the measured alternative), holds API
     admin/               GET /v1/admin/payments (admins only)
+    demo/                Race demo API, only when DEMO_ENABLED (ADR-018)
+public/                  Static pages: docs/ (Swagger UI) and demo/ (race demo), plain HTML/CSS/JS
 drizzle/                 Generated SQL migrations (committed, reviewed)
 test/
   unit/                  No database needed
@@ -258,6 +260,16 @@ reconciler, every RECONCILE_INTERVAL_MS:
 - **`responses.ts`:** strict response schemas, used only by the document and the tests.
 
 `test/integration/openapi.test.ts` checks the document's validity, its route parity with the Express router stack, and every documented success response against a real request. `npm run proof` (`scripts/proof.ts`) runs the tests behind PRD §11 and prints a scoreboard. [Failure modes](failure-modes.md) maps every failure to its protection and its test.
+
+### Docs page and race demo (ADR-018)
+
+**`/docs`:** Swagger UI, served from the `swagger-ui-dist` package, reading `/openapi.json`.
+
+**`/demo`** (only when `DEMO_ENABLED`) calls two routes:
+- `POST /v1/demo/events` creates a 40-seat demo event.
+- `POST /v1/demo/events/:id/race` creates N demo customers and starts all their `holds.create` calls at once, in-process, with shuffled seat orders.
+
+The race runs on the server because browsers cap connections per site, so a browser-side race would mostly be sequential. Races only run on events owned by a demo account, and every demo route is rate-limited per IP.
 
 ### Health check
 

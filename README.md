@@ -33,12 +33,25 @@ All guarantees hold. 82 tests in 128 s.
 
 It takes about two minutes on a 4-core laptop; `RACE_RUNS=20 npm run proof` takes about one. `PROOF_VERBOSE=1` lists the tests behind each line. Break something (remove the `.for('update')` in [claim-seats.ts](src/modules/holds/claim-seats.ts)) and four lines turn red.
 
-Then run the API and read its contract:
+## See it in a browser
 
 ```sh
-docker compose up --build -d
-curl localhost:3000/openapi.json   # OpenAPI 3.1, generated from the same Zod schemas that validate requests
+docker compose up --build -d       # Postgres + migrations + API on localhost:3000
 ```
+
+- **Race demo: http://localhost:3000/demo/**
+  1. Create a demo event and click a seat (or several).
+  2. Choose up to 100 contenders and press **Race!**.
+  3. The API launches every hold attempt at the same moment. Exactly one wins, and a timeline shows the attempts really overlapped. Remove the `.for('update')` in [claim-seats.ts](src/modules/holds/claim-seats.ts), rebuild, and watch several "winners" appear.
+
+  The demo is on only in this local stack (`DEMO_ENABLED`, [ADR-018](docs/decisions/018-docs-page-and-race-demo.md)).
+- **API docs: http://localhost:3000/docs/** shows Swagger UI on the live [OpenAPI 3.1 document](http://localhost:3000/openapi.json), which is generated from the same Zod schemas that validate requests.
+  1. Register with `POST /v1/auth/register` and log in with `POST /v1/auth/login`.
+  2. Press **Authorize** and paste the access token.
+  3. Call any endpoint from the page.
+- **Live metrics:** with `--profile observability`, Grafana at http://localhost:3001 and Prometheus at http://localhost:9090 (see [performance testing](docs/performance/README.md)).
+
+Stop everything with `docker compose down`. Your data stays in the Docker volume.
 
 ## How it works
 
@@ -96,6 +109,8 @@ The full contract, with request and response schemas and every error, is served 
 |---|---|---|---|
 | GET | `/health` | none | Liveness and database check |
 | GET | `/openapi.json` | none | The OpenAPI 3.1 document |
+| GET | `/docs/` | none | Interactive API docs (Swagger UI) |
+| GET, POST | `/demo/`, `/v1/demo/*` | none | Race demo, only when `DEMO_ENABLED` (local stack) |
 | POST | `/v1/auth/register` | none | `{ email, password, role? }`, role is `customer` (default) or `organizer` |
 | POST | `/v1/auth/login` | none | Returns `{ accessToken, tokenType, expiresIn }` |
 | GET | `/v1/me` | Bearer | The current user |

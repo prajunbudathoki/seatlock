@@ -106,9 +106,13 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 | Contract tests and coverage of the contract | 🟢 | `openapi.test.ts` | Parse every real response with its documented schema, strictly, and fail if a documented response was never produced. Mutations: an extra field, a renamed field, a wrong nullability and an undocumented route each failed. |
 | Input vs output schemas | 🟡 | `io: 'input'` in `document.ts` | A field with a default is optional to send but always present after parsing; a transform changes the type. Document what the client sends, not what the server sees. |
 | Evidence that can fail | 🟢 | `scripts/proof.ts` | A scoreboard must go red when the guarantee breaks, and a renamed test must show "NOT FOUND", not pass. Removing the row lock turned four criteria red. |
+| Where concurrency actually happens | 🟢 | `demo.service.ts`, ADR-018 | 50 fetches from a browser are not 50 concurrent requests: HTTP/1.1 allows 6 connections per site. Concurrency at the database is also capped by the pool (10): the rest queue for a connection. A demo of a race must create the race where it can really happen. |
 | Does the test still test the race? | 🟢 | `holds-release.test.ts` (`grabberWins > 0`), `expiry-concurrency.test.ts` | A race test that never overlaps passes vacuously. Assert that both sides actually did work. |
 
 ## Revisit list
+
+- Post-MVP demo: without the row lock, why was the first race's result correct (1 winner) and every later race wrong (5 winners)? What does that say about tests that run a race only once?
+- Post-MVP demo: in the timeline, the losers finish one after another, not all at once. Which two queues are they waiting in (the row lock and the pool)? How would the picture change with `DB_POOL_MAX=50`?
 
 - Phase 9b: a teammate adds `refundedAt` to the order response. Which test fails first, and what exactly must they change to make it pass? Would a client reading the old document break?
 - Phase 9b: why are request schemas converted with `io: 'input'`? What would the document claim about `role` on registration with `io: 'output'`, and why would that be wrong for a client?
@@ -147,6 +151,10 @@ Legend: 🟢 understood and applied · 🟡 understood in theory, not yet implem
 - Why can't "unique among unexpired holds" be a partial unique index? (ADR-001)
 
 ## Session log
+
+- **2026-12-24: Post-MVP docs page and race demo.**
+  - Swagger UI at `/docs`, and a race demo at `/demo` that runs N hold attempts at once on the server and draws a timeline.
+  - A mutation probe showed that the first race in a process can miss a broken lock (the pool was still warming up), so the test races five times.
 
 - **2026-12-23: Phase 9b contract and proof.**
   - Generated the OpenAPI document from the request schemas, wrote strict response schemas, and tested validity, route parity and contracts.
