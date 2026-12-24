@@ -58,6 +58,8 @@ services:
       SEAT_MAP_CACHE_MS: ${SEAT_MAP_CACHE_MS:-1000}
       # Rate limits (ADR-016). Load tests set RATE_LIMITS_ENABLED=false: every k6 user shares one IP.
       RATE_LIMITS_ENABLED: ${RATE_LIMITS_ENABLED:-true}
+      # The race demo at /demo (ADR-018): on for this local stack only. Never on a real deployment.
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:

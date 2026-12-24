@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import type { Config } from '../config/env.js';
 import type { Database } from '../db/client.js';
@@ -11,6 +14,9 @@ import {
 } from '../lib/metrics.js';
 import { adminRouter } from '../modules/admin/admin.routes.js';
 import { authRouter } from '../modules/auth/auth.routes.js';
+import { createDemoRepository } from '../modules/demo/demo.repository.js';
+import { demoRouter } from '../modules/demo/demo.routes.js';
+import { createDemoService } from '../modules/demo/demo.service.js';
 import { createAuthService } from '../modules/auth/auth.service.js';
 import { createTokenService } from '../modules/auth/tokens.js';
 import { createEventsRepository } from '../modules/events/events.repository.js';
@@ -40,6 +46,13 @@ import { createRateLimits, type RateLimitConfig } from './middleware/rate-limit.
 import { requestLogger } from './middleware/request-logger.js';
 import { buildOpenApiDocument } from './openapi/document.js';
 
+/** `public/` at the repository root: two levels up from both `src/http/` and `dist/http/`. */
+const PUBLIC_DIR = fileURLToPath(new URL('../../public', import.meta.url));
+/** Swagger UI's prebuilt files, served from the package rather than a CDN. */
+const SWAGGER_UI_DIR = dirname(
+  createRequire(import.meta.url).resolve('swagger-ui-dist/package.json'),
+);
+
 export type AppConfig = Pick<
   Config,
   | 'JWT_SECRET'
@@ -58,6 +71,8 @@ export type AppConfig = Pick<
   | 'RECONCILE_BATCH_SIZE'
   | 'SEAT_MAP_CACHE_MS'
   | 'TRUST_PROXY_HOPS'
+  | 'DEMO_ENABLED'
+  | 'DB_POOL_MAX'
 > &
   RateLimitConfig;
 
@@ -172,10 +187,18 @@ export function createAppWithServices({
   // Operational endpoints live outside the versioned API.
   app.use(healthRouter(db));
   // Built once: the document only depends on configuration.
-  const openApi = buildOpenApiDocument({ maxSeatsPerHold: config.MAX_SEATS_PER_HOLD });
+  const openApi = buildOpenApiDocument({
+    maxSeatsPerHold: config.MAX_SEATS_PER_HOLD,
+    demo: config.DEMO_ENABLED,
+  });
   app.get('/openapi.json', (_req, res) => {
     res.json(openApi);
   });
+
+  // Static pages (ADR-018): interactive API docs always; the race demo only when enabled.
+  app.use('/docs/assets', express.static(SWAGGER_UI_DIR, { index: false }));
+  app.use('/docs', express.static(`${PUBLIC_DIR}/docs`));
+  if (config.DEMO_ENABLED) app.use('/demo', express.static(`${PUBLIC_DIR}/demo`));
 
   const v1 = express.Router();
   v1.use(authRouter({ auth, tokens, users, limits }));
@@ -184,6 +207,18 @@ export function createAppWithServices({
   v1.use(holdsRouter({ tokens, holds, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD, limits }));
   v1.use(ordersRouter({ tokens, orders, limits }));
   v1.use(adminRouter({ tokens, payments: paymentsRepository }));
+  if (config.DEMO_ENABLED) {
+    const demo = createDemoService({
+      db,
+      demo: createDemoRepository(db),
+      venues,
+      events,
+      holds,
+      poolSize: config.DB_POOL_MAX,
+      logger,
+    });
+    v1.use(demoRouter({ demo, limits, maxSeatsPerHold: config.MAX_SEATS_PER_HOLD }));
+  }
   app.use('/v1', v1);
 
   // Must come last: unmatched routes, then the single place errors become responses.

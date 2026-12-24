@@ -27,9 +27,9 @@ const RATE_LIMIT_HEADERS = {
   'RateLimit-Reset': 'Seconds until that policy is fully refilled',
 };
 
-export function buildOpenApiDocument(opts: { maxSeatsPerHold: number }) {
+export function buildOpenApiDocument(opts: { maxSeatsPerHold: number; demo?: boolean }) {
   const requests = requestSchemas(opts.maxSeatsPerHold);
-  const ops = operations(requests);
+  const ops = operations(requests, { demo: opts.demo ?? false });
 
   // One registry: every named schema, responses and requests alike.
   const registry = z.registry<{ id: string }>();

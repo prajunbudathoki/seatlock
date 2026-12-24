@@ -1,8 +1,8 @@
 # Project Progress
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
-**All MVP phases (0–9) are complete.** Phase 9 merged as PRs #11 and #12, CI green. Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
+**All MVP phases (0–9) are complete.** Phase 9 merged as PRs #11 and #12, CI green. Post-MVP: interactive API docs and a race demo in progress on `feat/demo-pages`. Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -154,6 +154,21 @@ Last updated: 2026-12-23
   - 246/246 tests passing locally. ✅ CI green on PR #12 and `master` (246/246, Docker smoke test passed).
 - **Phase exit:** ✅ a stranger can run and verify the guarantees in about 15 minutes. Following the README from a fresh clone of `master` (`fc9dc2e`): clone and `npm ci` took 9 s, and `npm run proof` passed 9 of 9 lines (82 tests, 100 race runs) in 158 s. That is 167 s in all, on the 4-core laptop with the load average reaching 6.6; the Postgres image was already downloaded. **Caveat:** the GitHub repository is private, so the README's `git clone` works only for its owner until it is made public.
 
+### Post-MVP: see it in a browser 🔄
+- [x] `/docs`: Swagger UI on the live `/openapi.json`, self-hosted from `swagger-ui-dist` (no CDN)
+- [x] `/demo` and `/v1/demo/*` (only when `DEMO_ENABLED`): demo event, server-side race of N simultaneous hold attempts with shuffled seat orders, timeline, and an invariant check
+- [x] Guard rails: off by default (on in the local compose stack), demo events only, `demo-ip` rate limit, at most 100 contenders, demo accounts cannot log in
+- [x] ADR-018; demo routes documented in OpenAPI when enabled, with route parity tested both ways
+- **Exit (so far):** ✅ 11 demo tests:
+  - 5 one-seat races of 30 contenders: 1 winner each, all attempts launched before the winner finished.
+  - 4 seats in shuffled orders: 1 winner holding all 4, no partial holds.
+  - A real event cannot be raced; a demo account login is 401; the rate limit gives 429; invalid races give 400.
+  - ✅ In headless Chrome against the Docker image: 50 contenders gave 1 winner and 49 conflicts, all launched within 0.9 ms; 4 seats gave 1 winner. The docs page rendered all 25 operations, with no JavaScript errors.
+  - **Mutation-tested:**
+    - Removing the row lock fails both race tests. A probe showed 1 winner in the first race of the process (the pool was still opening connections), then 5 winners per race, one per connection, with invariant violations. That is why the test now races 5 times.
+    - Removing the demo-event guard fails the guard test.
+  - 258/258 tests passing locally.
+
 ## Known limitations
 
 - JWTs cannot be revoked before expiry (ADR-007).
@@ -188,4 +203,5 @@ Last updated: 2026-12-23
 - Response schemas in the OpenAPI document are written by hand. The contract tests keep them true, but only for responses a test produces; error bodies are checked for the common statuses only (ADR-017).
 - Graceful shutdown (`server.ts`) is not covered by an automated test.
 - The GitHub repository is private: the README's "verify it yourself" path needs it to be public (or the reader to have access).
+- The race demo (local only) leaves its demo accounts and holds in the database; nothing cleans them up (ADR-018).
 - Registration reveals whether an email is taken (409). An accepted trade-off for this API; fully hiding it requires an email-verification flow.

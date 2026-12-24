@@ -60,6 +60,7 @@ export interface RateLimits {
   login: RequestHandler[];
   createHold: RequestHandler[];
   checkout: RequestHandler[];
+  demo: RequestHandler[];
 }
 
 export type RateLimitConfig = Pick<
@@ -70,6 +71,7 @@ export type RateLimitConfig = Pick<
   | 'RATE_LIMIT_HOLDS_USER_PER_MIN'
   | 'RATE_LIMIT_HOLDS_IP_PER_MIN'
   | 'RATE_LIMIT_CHECKOUT_USER_PER_MIN'
+  | 'RATE_LIMIT_DEMO_IP_PER_MIN'
 >;
 
 /**
@@ -79,7 +81,7 @@ export type RateLimitConfig = Pick<
  */
 export function createRateLimits(config: RateLimitConfig, metrics?: Metrics): RateLimits {
   if (!config.RATE_LIMITS_ENABLED) {
-    return { register: [], login: [], createHold: [], checkout: [] };
+    return { register: [], login: [], createHold: [], checkout: [], demo: [] };
   }
   const perMinute = (capacity: number) => createTokenBucketLimiter({ capacity, windowSeconds: 60 });
   const policy = (name: string, capacity: number, key: RateLimitPolicy['key']) =>
@@ -107,10 +109,14 @@ export function createRateLimits(config: RateLimitConfig, metrics?: Metrics): Ra
     (req) => req.auth?.userId,
   );
 
+  // The demo creates users and holds on request (ADR-018).
+  const demo = policy('demo-ip', config.RATE_LIMIT_DEMO_IP_PER_MIN, (req) => req.ip);
+
   return {
     register: [authIp],
     login: [authIp, login],
     createHold: [holdsIp, holdsUser],
     checkout: [checkout],
+    demo: [demo],
   };
 }

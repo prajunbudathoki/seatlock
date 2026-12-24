@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SeatLock race demo</title>
+    <link rel="stylesheet" href="/demo/demo.css" />
+  </head>
+  <body>
+    <header>
+      <h1>SeatLock race demo</h1>
+      <p>
+        Many people try to hold the same seat at the same moment. Exactly one gets it, every time.
+        <a href="/docs/">API docs</a>
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="step1">
+        <h2 id="step1"><span class="step">1</span> An event</h2>
+        <p>A 40-seat demo event, published, owned by a throwaway demo organizer.</p>
+        <button id="new-event" type="button">New demo event</button>
+        <p id="event-info" class="muted"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="step2">
+        <h2 id="step2"><span class="step">2</span> Pick seats</h2>
+        <p>
+          Click up to <span id="max-seats">8</span> seats. With several seats, every contender asks
+          for them in a different order: the classic recipe for a deadlock.
+        </p>
+        <div id="seat-map" class="seat-map" aria-live="polite">
+          <p class="muted">Create an event first.</p>
+        </div>
+        <ul class="legend">
+          <li><span class="swatch available"></span>available</li>
+          <li><span class="swatch selected"></span>selected</li>
+          <li><span class="swatch held"></span>held</li>
+          <li><span class="swatch sold"></span>sold</li>
+        </ul>
+        <p class="muted small">
+          The map refreshes every 1.5 s and may be up to 1 s stale (FR-5): the hold itself always
+          decides.
+        </p>
+      </section>
+
+      <section class="panel" aria-labelledby="step3">
+        <h2 id="step3"><span class="step">3</span> Race</h2>
+        <label class="contenders">
+          Contenders
+          <input id="contenders" type="range" min="2" max="100" value="50" />
+          <output id="contenders-out">50</output>
+        </label>
+        <button id="race" type="button" disabled>Race!</button>
+        <p id="race-error" class="error" role="alert"></p>
+      </section>
+
+      <section class="panel" id="results" hidden aria-labelledby="step4">
+        <h2 id="step4"><span class="step">4</span> Result</h2>
+        <div class="stats">
+          <div class="stat win"><span id="s-winners">0</span>winner</div>
+          <div class="stat lose"><span id="s-conflicts">0</span>conflicts (409)</div>
+          <div class="stat other"><span id="s-others">0</span>other</div>
+          <div class="stat"><span id="s-duration">0</span>ms</div>
+          <div class="stat"><span id="s-violations">0</span>invariant violations</div>
+        </div>
+        <p id="verdict" class="verdict"></p>
+        <h3>Timeline</h3>
+        <p class="muted small">
+          One bar per contender, from launch to answer. Every attempt was launched before the winner
+          finished, so they really overlapped. The losers' bars are long because they waited for the
+          winner's row lock (or for one of the <span id="pool-size">10</span> database connections).
+        </p>
+        <div id="timeline" class="timeline"></div>
+      </section>
+
+      <section class="panel explain" aria-labelledby="why">
+        <h2 id="why">Why exactly one wins</h2>
+        <ol>
+          <li>
+            Each attempt opens a transaction and runs
+            <code>SELECT … FROM event_seats … ORDER BY id FOR UPDATE</code>.
+          </li>
+          <li>
+            The first to reach a seat row locks it. Everyone else asking for that row
+            <strong>waits</strong>.
+          </li>
+          <li>The winner marks the seats held and commits, which releases the locks.</li>
+          <li>
+            Each waiter now reads the row's committed version, sees <code>held</code>, and gets 409.
+            Nothing partial is ever written.
+          </li>
+          <li>
+            Locks are taken in seat-id order whatever order the seats were asked for, so two
+            requests can never each hold a lock the other needs: no deadlock.
+          </li>
+        </ol>
+        <p>
+          Why the race runs on the server: a browser opens at most 6 connections per site, so 50
+          requests from this page would mostly arrive one after another, and even a broken
+          implementation would look correct. The API starts every attempt at once, through the same
+          code as
+          <code>POST /v1/events/:id/holds</code>. See ADR-002 and ADR-018.
+        </p>
+      </section>
+    </main>
+
+    <script src="/demo/demo.js"></script>
+  </body>
+</html>

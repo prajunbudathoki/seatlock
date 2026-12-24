@@ -32,6 +32,20 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   {
+    // The demo and docs pages run in a browser (ADR-018): these are the browser globals they use.
+    files: ['public/**/*.js'],
+    languageOptions: {
+      globals: {
+        window: 'readonly',
+        document: 'readonly',
+        location: 'readonly',
+        fetch: 'readonly',
+        setInterval: 'readonly',
+        SwaggerUIBundle: 'readonly',
+      },
+    },
+  },
+  {
     // k6 scripts run inside k6 (Go + a JS runtime), not Node: these are its globals.
     files: ['load/**/*.js'],
     languageOptions: {
