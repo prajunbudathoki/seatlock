@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-24
 
-**All MVP phases (0–9) are complete.** Phase 9 merged as PRs #11 and #12, CI green. Post-MVP: interactive API docs and a race demo in progress on `feat/demo-pages`. Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
+**All MVP phases (0–9) are complete.** Phase 9 merged as PRs #11 and #12, CI green. Post-MVP: interactive API docs and a race demo merged (PR #14, CI green). Phase 8 is complete (PRs #9 and #10, CI green). Phase 7 is complete (PRs #7 and #8, CI green).
 
 ## Phase overview
 
@@ -154,12 +154,12 @@ Last updated: 2026-12-24
   - 246/246 tests passing locally. ✅ CI green on PR #12 and `master` (246/246, Docker smoke test passed).
 - **Phase exit:** ✅ a stranger can run and verify the guarantees in about 15 minutes. Following the README from a fresh clone of `master` (`fc9dc2e`): clone and `npm ci` took 9 s, and `npm run proof` passed 9 of 9 lines (82 tests, 100 race runs) in 158 s. That is 167 s in all, on the 4-core laptop with the load average reaching 6.6; the Postgres image was already downloaded. **Caveat:** the GitHub repository is private, so the README's `git clone` works only for its owner until it is made public.
 
-### Post-MVP: see it in a browser 🔄
+### Post-MVP: see it in a browser ✅
 - [x] `/docs`: Swagger UI on the live `/openapi.json`, self-hosted from `swagger-ui-dist` (no CDN)
 - [x] `/demo` and `/v1/demo/*` (only when `DEMO_ENABLED`): demo event, server-side race of N simultaneous hold attempts with shuffled seat orders, timeline, and an invariant check
 - [x] Guard rails: off by default (on in the local compose stack), demo events only, `demo-ip` rate limit, at most 100 contenders, demo accounts cannot log in
 - [x] ADR-018; demo routes documented in OpenAPI when enabled, with route parity tested both ways
-- **Exit (so far):** ✅ 11 demo tests:
+- **Exit:** ✅ 11 demo tests:
   - 5 one-seat races of 30 contenders: 1 winner each, all attempts launched before the winner finished.
   - 4 seats in shuffled orders: 1 winner holding all 4, no partial holds.
   - A real event cannot be raced; a demo account login is 401; the rate limit gives 429; invalid races give 400.
@@ -167,7 +167,7 @@ Last updated: 2026-12-24
   - **Mutation-tested:**
     - Removing the row lock fails both race tests. A probe showed 1 winner in the first race of the process (the pool was still opening connections), then 5 winners per race, one per connection, with invariant violations. That is why the test now races 5 times.
     - Removing the demo-event guard fails the guard test.
-  - 258/258 tests passing locally.
+  - 258/258 tests passing locally. ✅ CI green on PR #14 and `master` (258/258, Docker smoke test passed).
 
 ## Known limitations
 
